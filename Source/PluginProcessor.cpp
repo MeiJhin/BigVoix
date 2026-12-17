@@ -13,6 +13,28 @@ BigVoixAudioProcessor::BigVoixAudioProcessor()
     const auto folder = getPresetsFolder();
     if (!folder.exists())
         folder.createDirectory();
+
+    startTimerHz(20);
+}
+
+BigVoixAudioProcessor::~BigVoixAudioProcessor()
+{
+    stopTimer();
+}
+
+void BigVoixAudioProcessor::timerCallback()
+{
+    // Thread des messages : applique le résultat de l'auto input comme un geste d'automation.
+    if (!autoInputResultReady.exchange(false, std::memory_order_acquire))
+        return;
+
+    if (auto* p = apvts.getParameter(BigVoixParamIDs::inGainDb))
+    {
+        const float newDb = autoInputResultDb.load(std::memory_order_relaxed);
+        p->beginChangeGesture();
+        p->setValueNotifyingHost(p->convertTo0to1(newDb));
+        p->endChangeGesture();
+    }
 }
 
 bool BigVoixAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -56,12 +78,12 @@ void BigVoixAudioProcessor::startAutoInputAnalysis() noexcept
 {
     telemetry.autoInputProgress.store(0.0f, std::memory_order_relaxed);
     telemetry.autoInputListening.store(true, std::memory_order_relaxed);
-    inputStage.startAutoInput();
+    autoInputRequest.store(kAutoInputStart, std::memory_order_release);
 }
 
 void BigVoixAudioProcessor::cancelAutoInputAnalysis() noexcept
 {
-    inputStage.cancelAutoInput();
+    autoInputRequest.store(kAutoInputCancel, std::memory_order_release);
     telemetry.autoInputListening.store(false, std::memory_order_relaxed);
     telemetry.autoInputProgress.store(0.0f, std::memory_order_relaxed);
     telemetry.autoInputVoiceActive.store(false, std::memory_order_relaxed);
@@ -110,6 +132,14 @@ void BigVoixAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     for (int ch = 2; ch < totalOutCh; ++ch)
         buffer.clear(ch, 0, numSamples);
 
+    // Demandes de l'UI (auto input), exécutées ici pour que seul le thread audio touche inputStage
+    switch (autoInputRequest.exchange(kAutoInputNone, std::memory_order_acquire))
+    {
+        case kAutoInputStart:  inputStage.startAutoInput();  break;
+        case kAutoInputCancel: inputStage.cancelAutoInput(); break;
+        default: break;
+    }
+
     if (paramRefs.globalBypass->load(std::memory_order_relaxed) > 0.5f)
     {
         processBlockBypassed(buffer, midi);
@@ -138,7 +168,9 @@ void BigVoixAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     float computedAutoInGainDb = 0.0f;
     if (inputStage.popCompletedAutoGainDb(computedAutoInGainDb))
     {
-        setParameterPlainValue(BigVoixParamIDs::inGainDb, computedAutoInGainDb);
+        // Pas d'appel à l'hôte depuis le thread audio : le timer appliquera la valeur
+        autoInputResultDb.store(computedAutoInGainDb, std::memory_order_relaxed);
+        autoInputResultReady.store(true, std::memory_order_release);
     }
 
     vocalCompressor.process(

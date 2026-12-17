@@ -42,6 +42,7 @@ cmake --build build --config Release
 ## Chaîne du signal
 1. **Entrée** : gain IN ±24 dB ; Low cut 108 Hz 18 dB/oct (activé par défaut) ; vumètre RMS avec zone BEST −22…−14 dBFS ; clip réinitialisable au clic.
    **Auto input** : écoute 10 s de voix réelle (> −42 dBFS, pause dans les silences) puis règle IN pour −18 dBFS RMS. Un clic ailleurs annule.
+   Sans verrou : l'UI dépose une demande atomique (`autoInputRequest`) exécutée par le thread audio ; le résultat est appliqué au paramètre IN par le `timerCallback()` du processeur (20 Hz, thread des messages).
 2. **COMP** (0–100 %, défaut 70 ; clic sur « COMP » = couper, fondu 20 ms, paramètre `comp_bypass`) : compresseur crête feed-forward (attaque 2 ms, relâchement 60 ms, knee 10 dB, sidechain coupe-bas 95 Hz).
    Densité calée sur la référence, **volume constant** (le make-up compense pour une voix dans la zone BEST) : 0 % compresse déjà (seuil −29 dBFS, ratio 2,5),
    le seuil descend doucement jusqu'à −32 dBFS à 70 %, puis 70→100 % passe en mode limiteur (−38 dBFS, ratio 14). Courbe dans `ThreeStageVocalComp::updateCurve()`.
@@ -82,7 +83,6 @@ Les extraits et rendus sont dans `TestAudio/bench/` (ignoré par git). Le plug-i
 - Couleurs clés : fond gauche `#3B1054`→`#240836`, halo `#9333EA`, bandeaux `#1A0726` / bordures `#2E1042`, logo `#D8B4FE`, knob actif `#A855F7`→`#7E22CE`, inactif `#6B7280`, vumètres `#A855F7`→`#EC4899`, clip `#F43F5E`, texte `#E9D5FF`.
 
 ## Points connus, non traités
-- Auto input écrit le paramètre IN depuis le thread audio (`setValueNotifyingHost`).
 - Presets d'usine recalés sur le son de la 1.0.0 (`analysis/preset_match.py`, référence compilée dans un worktree `C:\BigVoix_ref`). Exceptions : « Vintage Radio Intro » (−9,5 dB, bande différente : le Phone calibré n'assombrit pas les aigus) et « Cloudy Trap Adlib » (−3,4 dB). Les presets ne règlent pas IN/OUT.
 - `getTailLengthSeconds()` = 3 s, trop court pour un delay long.
 - Pas de manuel PDF dans le dépôt.

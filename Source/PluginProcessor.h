@@ -256,11 +256,12 @@ struct BigVoixPresetData
 #include "DSP/BigVoixCoreDSP.h"
 #include "DSP/BigVoixSpaceDSP.h"
 
-class BigVoixAudioProcessor final : public juce::AudioProcessor
+class BigVoixAudioProcessor final : public juce::AudioProcessor,
+                                    private juce::Timer
 {
 public:
     BigVoixAudioProcessor();
-    ~BigVoixAudioProcessor() override = default;
+    ~BigVoixAudioProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -461,6 +462,15 @@ public:
     }
 
 private:
+    // Auto input : échanges UI <-> audio sans verrou.
+    // L'UI dépose une demande, le thread audio l'exécute ; le thread audio dépose le résultat,
+    // le timer (thread des messages) l'écrit dans le paramètre IN.
+    enum AutoInputRequest : int { kAutoInputNone = 0, kAutoInputStart = 1, kAutoInputCancel = 2 };
+    std::atomic<int>   autoInputRequest    { kAutoInputNone };
+    std::atomic<bool>  autoInputResultReady { false };
+    std::atomic<float> autoInputResultDb    { 0.0f };
+    void timerCallback() override;
+
     void buildFactoryPresets();
     void stepPreset(int delta);
     void setParameterPlainValue(const char* paramID, float plainValue);
