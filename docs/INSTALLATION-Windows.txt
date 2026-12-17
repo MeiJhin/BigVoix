@@ -1,0 +1,52 @@
+﻿INSTALLER BIGVOIX SUR WINDOWS
+Big Suite, par Big Stealth (BigAudio)
+============================================================
+
+Il te faut : Windows 10 ou 11, 64 bits.
+L'installateur met en place le plug-in VST3 (FL Studio, Ableton, Cubase,
+Reaper, Studio One, Bitwig…) et la version autonome (Standalone), qui
+s'ouvre sans logiciel de musique.
+
+
+POURQUOI WINDOWS AFFICHE UN AVERTISSEMENT
+-----------------------------------------
+BigVoix est un plug-in privé, gratuit, qui n'est pas signé par un
+certificat payant. Au premier lancement, Windows peut donc afficher
+« Windows a protégé votre ordinateur » (écran bleu SmartScreen). Ce n'est
+pas un virus : il faut juste autoriser l'installateur une fois.
+
+
+ÉTAPES
+------
+1. Télécharge « BigVoix_Windows_Setup_….exe » et double-clique dessus.
+   Si le navigateur demande « Conserver » pour ce fichier, accepte.
+   Si le navigateur bloque le .exe, télécharge plutôt
+   « BigVoix_Windows_Setup_….zip », fais un clic droit dessus >
+   Extraire tout, puis double-clique sur le .exe obtenu.
+2. Si l'écran bleu « Windows a protégé votre ordinateur » s'affiche :
+   clique sur « Informations complémentaires », puis sur « Exécuter quand
+   même ».
+3. Windows demande l'autorisation d'apporter des modifications : clique sur
+   « Oui ». Le plug-in s'installe dans le dossier commun du système, ce qui
+   demande les droits administrateur.
+4. Suis les étapes : garde « Installation complète (VST3 + Application
+   Standalone) », puis clique sur Terminer.
+
+
+APRÈS L'INSTALLATION
+--------------------
+BigVoix est installé ici :
+  VST3       : C:\Program Files\Common Files\VST3\BigVoix.vst3
+  Standalone : C:\Program Files\BigAudio\BigVoix\BigVoix.exe
+               (aussi dans le menu Démarrer)
+
+- FL Studio : ferme FL, rouvre-le, puis Options > Manage plugins > Find more
+  plugins. BigVoix apparaît dans le dossier « Big Suite ».
+- Ableton Live : Options > Préférences > Plug-ins > Réanalyser.
+- Autres logiciels : relance la recherche de plug-ins.
+
+Mettre à jour : lance simplement l'installateur de la nouvelle version, en
+gardant ton logiciel de musique fermé. Tes projets se rechargent comme avant.
+
+Désinstaller : Paramètres > Applications > BigVoix > Désinstaller.
+Tes presets restent dans Documents\BigVoix.

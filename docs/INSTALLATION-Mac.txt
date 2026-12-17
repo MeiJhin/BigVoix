@@ -1,0 +1,83 @@
+﻿INSTALLER BIGVOIX SUR MAC
+Big Suite, par Big Stealth (BigAudio)
+============================================================
+
+Il te faut : macOS 10.15 (Catalina) ou plus récent, Mac Intel ou Apple
+Silicon.
+Le paquet installe les trois versions : AU (Logic, GarageBand…), VST3, et
+l'application autonome BigVoix (Standalone), qui s'ouvre sans logiciel de
+musique.
+
+
+POURQUOI MACOS BLOQUE L'INSTALLATION
+------------------------------------
+BigVoix est un plug-in privé, gratuit, qui n'est pas signé par Apple :
+cette signature coûte 99 $ par an. Au premier lancement, macOS affiche donc
+un message du genre « Apple n'a pas pu confirmer que BigVoix_Mac_Installer…
+ne contenait pas de logiciel malveillant ». Ce n'est pas un virus : c'est
+juste que le développeur n'a pas payé Apple. Tu dois autoriser le paquet
+une fois, à la main.
+
+
+ÉTAPES (macOS 15 Sequoia et plus récent)
+----------------------------------------
+1. Télécharge « BigVoix_Mac_Installer_….pkg » et double-clique dessus.
+   (Si ton navigateur bloque le .pkg, télécharge plutôt
+   « BigVoix_Mac_Installer_….zip » et double-clique dessus pour obtenir
+   le .pkg.)
+2. macOS affiche le message de blocage : clique sur « Terminé » (ou « OK »).
+   Surtout pas sur « Placer dans la corbeille ».
+3. Ouvre le menu Pomme  > Réglages Système > Confidentialité et sécurité.
+4. Descends jusqu'à la partie « Sécurité ». Tu y vois une ligne du genre
+   « BigVoix_Mac_Installer… a été bloqué ». Clique sur « Ouvrir quand même ».
+5. Confirme avec ton mot de passe ou Touch ID, puis clique encore sur
+   « Ouvrir quand même ».
+6. L'installateur s'ouvre : clique sur Continuer, puis Installer (ton mot de
+   passe est demandé, c'est normal).
+
+Le bouton « Ouvrir quand même » ne reste affiché qu'environ une heure après
+l'essai. S'il a disparu, recommence à l'étape 1.
+
+
+ÉTAPES (macOS 10.15 à 14 : Catalina, Big Sur, Monterey, Ventura, Sonoma)
+-----------------------------------------------------------------------
+1. Fais un clic droit (ou Ctrl + clic) sur « BigVoix_Mac_Installer_….pkg ».
+2. Choisis « Ouvrir », puis clique sur « Ouvrir » dans la fenêtre qui
+   s'affiche.
+3. Si ça ne marche pas, utilise la méthode Réglages Système ci-dessus
+   (Préférences Système > Sécurité et confidentialité jusqu'à macOS 12).
+
+
+SI RIEN NE MARCHE : LA MÉTHODE TERMINAL
+---------------------------------------
+1. Ouvre l'app Terminal (Applications > Utilitaires > Terminal).
+2. Tape la commande suivante, en adaptant le nom si ton fichier est ailleurs
+   que dans Téléchargements, puis appuie sur Entrée :
+
+   xattr -d com.apple.quarantine ~/Downloads/BigVoix_Mac_Installer_*.pkg
+
+3. Double-clique de nouveau sur le paquet : il s'ouvre normalement.
+
+
+APRÈS L'INSTALLATION
+--------------------
+BigVoix est installé ici :
+  AU         : /Library/Audio/Plug-Ins/Components/BigVoix.component
+  VST3       : /Library/Audio/Plug-Ins/VST3/BigVoix.vst3
+  Standalone : /Applications/BigVoix.app
+
+- FL Studio : Options > Manage plugins > Find more plugins. BigVoix
+  apparaît dans le dossier « Big Suite ».
+- Logic Pro / GarageBand : ouvre Logic, BigVoix est dans les effets
+  Audio Units > Big Suite. S'il n'apparaît pas, redémarre le Mac (ça relance
+  la liste des Audio Units).
+- Ableton Live : Réglages > Plug-ins > Réanalyser.
+
+Si l'application BigVoix (Standalone) refuse de s'ouvrir la première fois :
+clic droit sur BigVoix dans Applications > Ouvrir.
+
+Mettre à jour : installe simplement le paquet de la nouvelle version, en
+gardant ton logiciel de musique fermé. Tes projets se rechargent comme avant.
+
+Désinstaller : supprime les trois éléments ci-dessus. Tes presets restent
+dans Documents/BigVoix.

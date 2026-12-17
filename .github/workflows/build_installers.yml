@@ -4,7 +4,7 @@
 # La version est lue dans CMakeLists.txt : project(BigVoix VERSION x.y.z), rien d'autre à aligner ici.
 # À chaque push sur main : le .pkg est un « artifact » (onglet Actions > ce run > Artifacts).
 # Sur une étiquette vX.Y.Z (git tag v1.1.1 && git push origin v1.1.1) : la release GitHub est créée
-# (notes : .github/RELEASE_NOTES.md) avec le .pkg et sa version zippée. Les fichiers Windows s'ajoutent à la main.
+# (notes : .github/RELEASE_NOTES.md) avec le .pkg, sa version zippée et les guides docs/INSTALLATION-*.txt. Les fichiers Windows s'ajoutent à la main.
 
 on:
   push:
@@ -97,3 +97,5 @@ jobs:
           files: |
             paquets/*.pkg
             paquets/*.zip
+            docs/INSTALLATION-Windows.txt
+            docs/INSTALLATION-Mac.txt

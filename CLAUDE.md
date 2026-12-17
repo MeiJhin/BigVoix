@@ -30,7 +30,7 @@ cmake --build build --config Release
 ## Distribution
 - **Windows** : Inno Setup 6, `Installer/installer_win.iss` (dossier `Installer/` ignoré par git). Installe le VST3 dans `Common Files\VST3` + le Standalone.
 - **macOS** : `.github/workflows/build_installers.yml` (à chaque push sur `main`) → binaire universel arm64+x86_64, signature ad-hoc, `pkgbuild`. Le `.pkg` (+ `.zip`) est un **artifact** du workflow.
-- **Release** : pousser une étiquette `vX.Y.Z` (= version de CMakeLists) crée la release GitHub avec le `.pkg` et son `.zip`, notes dans `.github/RELEASE_NOTES.md`. Ajouter ensuite à la main l'`.exe` Windows et son `.zip` (Inno Setup en local).
+- **Release** : pousser une étiquette `vX.Y.Z` (= version de CMakeLists) crée la release GitHub avec le `.pkg` et son `.zip`, notes dans `.github/RELEASE_NOTES.md`, guides d'installation `docs/INSTALLATION-Windows.txt` et `docs/INSTALLATION-Mac.txt` joints automatiquement. Ajouter ensuite à la main l'`.exe` Windows et son `.zip` (Inno Setup en local).
 - Presets utilisateur : XML `.bigvoix_preset` dans `Documents/BigVoix/`. Les flèches parcourent les presets d'usine puis les presets utilisateur (ordre alphabétique, `getUserPresetFiles()`).
 
 ## Fichiers
