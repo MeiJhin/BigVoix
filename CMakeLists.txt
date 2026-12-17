@@ -61,7 +61,7 @@ target_compile_definitions(BigVoix
 
 if (MSVC)
     target_compile_options(BigVoix PRIVATE
-        $<$<CONFIG:Release>:/O2 /Oi /Ot /arch:AVX2 /fp:fast>
+        $<$<CONFIG:Release>:/O2 /Oi /Ot /fp:fast>
         /W4 /permissive-
     )
 else()

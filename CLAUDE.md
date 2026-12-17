@@ -21,7 +21,7 @@ cmake -B build -S .
 cmake --build build --config Release
 & ".\build\BigVoix_artefacts\Release\Standalone\BigVoix.exe"
 ```
-- Générateur : Visual Studio 18 2026, MSVC `/W4 /permissive-`, runtime statique `/MT`, Release en `/arch:AVX2 /fp:fast` + LTO.
+- Générateur : Visual Studio 18 2026, MSVC `/W4 /permissive-`, runtime statique `/MT`, Release en `/fp:fast` + LTO, **sans `/arch:AVX2`** (SSE2 x64 de base : le plug-in doit tourner sur tous les CPU 64 bits ; le coût CPU mesuré est quasi identique).
 - `COPY_PLUGIN_AFTER_BUILD TRUE` : chaque build écrase `C:\Program Files\Common Files\VST3\BigVoix.vst3`.
 - `JUCE/` est une jonction NTFS locale vers une copie de JUCE (ignorée par git). En CI, JUCE 8.0.4 est cloné.
 - Pas de tests automatisés : vérifier en compilant (0 erreur, 0 warning dans `Source/`) puis à l'oreille dans le Standalone.
@@ -82,7 +82,6 @@ Les extraits et rendus sont dans `TestAudio/bench/` (ignoré par git). Le plug-i
 - Couleurs clés : fond gauche `#3B1054`→`#240836`, halo `#9333EA`, bandeaux `#1A0726` / bordures `#2E1042`, logo `#D8B4FE`, knob actif `#A855F7`→`#7E22CE`, inactif `#6B7280`, vumètres `#A855F7`→`#EC4899`, clip `#F43F5E`, texte `#E9D5FF`.
 
 ## Points connus, non traités
-- `/arch:AVX2` : plantage sur les CPU sans AVX2.
 - Auto input écrit le paramètre IN depuis le thread audio (`setValueNotifyingHost`).
 - Presets d'usine recalés sur le son de la 1.0.0 (`analysis/preset_match.py`, référence compilée dans un worktree `C:\BigVoix_ref`). Exceptions : « Vintage Radio Intro » (−9,5 dB, bande différente : le Phone calibré n'assombrit pas les aigus) et « Cloudy Trap Adlib » (−3,4 dB). Les presets ne règlent pas IN/OUT.
 - `getTailLengthSeconds()` = 3 s, trop court pour un delay long.
