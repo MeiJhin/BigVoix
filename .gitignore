@@ -15,3 +15,4 @@ Tools/PluginBench/analysis/j1.txt
 Tools/PluginBench/analysis/jobs_fixph*.txt
 Tools/PluginBench/*.log
 Tools/PluginBench/analysis/jobs_cpu*.txt
+Tools/PluginBench/analysis/jobs_tail*.txt

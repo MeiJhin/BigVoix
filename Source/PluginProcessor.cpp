@@ -155,6 +155,7 @@ void BigVoixAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
                 hostBpm = *bpmOpt;
         }
     }
+    lastHostBpm.store(hostBpm, std::memory_order_relaxed);
 
     const bool lowCutOn = paramRefs.lowCut->load(std::memory_order_relaxed) > 0.5f;
 
@@ -252,6 +253,42 @@ void BigVoixAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
         lowCutOn,
         telemetry
     );
+}
+
+double BigVoixAudioProcessor::getTailLengthSeconds() const
+{
+    // Queue calculée d'après les réglages : échos du delay (jusqu'à -60 dB) puis reverb,
+    // car les reverbs sont placées après le delay et réverbèrent aussi les échos.
+    auto value = [](const std::atomic<float>* p) { return p->load(std::memory_order_relaxed); };
+
+    double reverbTail = 0.0;
+    if (value(paramRefs.revCut) < 0.5f)
+    {
+        // RT60 mesurés ≈ 0,4 / 1,8 / 3,7 / 6,9 s, plus une marge
+        const std::array<std::pair<const std::atomic<float>*, double>, 4> reverbs {{
+            { paramRefs.revShortSend, 0.6 }, { paramRefs.revSmallSend, 2.5 },
+            { paramRefs.revBigSend,   5.0 }, { paramRefs.revLushSend,  9.0 } }};
+        for (const auto& [send, seconds] : reverbs)
+            if (value(send) > 0.0f)
+                reverbTail = std::max(reverbTail, seconds);
+    }
+
+    double delayTail = 0.0;
+    if (value(paramRefs.dlyCut) < 0.5f && value(paramRefs.dlySend) > 0.0f)
+    {
+        const int divIdx = std::clamp(static_cast<int>(value(paramRefs.dlyTimeDiv)), 0, 20);
+        const double bpm = std::clamp(lastHostBpm.load(std::memory_order_relaxed), 30.0, 300.0);
+        const double echoSec = 60.0 / bpm * BigVoixRhythm::kDelayDivisions[static_cast<size_t>(divIdx)].quarterNoteMultiplier;
+
+        // Ping-pong : écho G puis D au même niveau, le feedback s'applique à chaque aller-retour
+        const bool   pingPong = value(paramRefs.dlyPingPong) > 0.5f;
+        const double loopSec  = pingPong ? 2.0 * echoSec : echoSec;
+        const double fb       = std::clamp(static_cast<double>(value(paramRefs.dlyFeed)) * 0.012, 0.0, 0.97);
+        const double loops    = (fb > 0.001) ? 60.0 / (-20.0 * std::log10(fb)) : 0.0;
+        delayTail = loopSec * (1.0 + loops);
+    }
+
+    return std::min(0.3 + delayTail + reverbTail, 60.0);
 }
 
 void BigVoixAudioProcessor::setParameterPlainValue(const char* paramID, float plainValue)

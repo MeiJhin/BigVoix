@@ -67,6 +67,7 @@ cmake --build build --config Release
    - Short : petite pièce (~0,4 s), moteur à lignes raccourcies (`kShortTimeScale`), 150 Hz–3,8 kHz.
    - Small : ~1,8 s, 300 Hz–3,6 kHz. Big : ~3,6 s, 240 Hz–3,7 kHz. Lush : ~7 s, 480 Hz–3 kHz, queue modulée.
 8. **Auto-sleep** : De-ess, Doubler, Chorus, Delay et les 4 reverbs se mettent en veille si leur réglage est à 0 et leur sortie < −80 dBFS pendant 200 ms. Leur état est exposé via `*TailActive`.
+   **Queue annoncée au DAW** (`getTailLengthSeconds()`) : calculée d'après les réglages (tempo, division, feedback, ping-pong, reverbs actives), échos jusqu'à −60 dB + reverb, plafonnée à 60 s.
 9. **Sortie** : anti-sub 40 Hz (2e ordre, même bouton que le Low cut), gain OUT ±24 dB, limiteur de sécurité −0,1 dBFS, vumètre + clip.
    Le Low cut d'entrée (3e ordre, 108 Hz) et l'anti-sub donnent ensemble ≈ −13 dB à 63 Hz.
 
@@ -84,5 +85,4 @@ Les extraits et rendus sont dans `TestAudio/bench/` (ignoré par git). Le plug-i
 
 ## Points connus, non traités
 - Presets d'usine recalés sur le son de la 1.0.0 (`analysis/preset_match.py`, référence compilée dans un worktree `C:\BigVoix_ref`). Exceptions : « Vintage Radio Intro » (−9,5 dB, bande différente : le Phone calibré n'assombrit pas les aigus) et « Cloudy Trap Adlib » (−3,4 dB). Les presets ne règlent pas IN/OUT.
-- `getTailLengthSeconds()` = 3 s, trop court pour un delay long.
 - Pas de manuel PDF dans le dépôt.

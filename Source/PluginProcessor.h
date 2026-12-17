@@ -281,7 +281,7 @@ public:
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 3.0; }
+    double getTailLengthSeconds() const override;
 
     int getNumPrograms() override;
     int getCurrentProgram() override { return currentPresetIndex; }
@@ -466,6 +466,7 @@ private:
     // L'UI dépose une demande, le thread audio l'exécute ; le thread audio dépose le résultat,
     // le timer (thread des messages) l'écrit dans le paramètre IN.
     enum AutoInputRequest : int { kAutoInputNone = 0, kAutoInputStart = 1, kAutoInputCancel = 2 };
+    std::atomic<double> lastHostBpm         { 120.0 };   // pour getTailLengthSeconds()
     std::atomic<int>   autoInputRequest    { kAutoInputNone };
     std::atomic<bool>  autoInputResultReady { false };
     std::atomic<float> autoInputResultDb    { 0.0f };

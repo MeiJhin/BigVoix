@@ -304,6 +304,7 @@ int cmdBatch (AudioPluginFormatManager& fm, const StringArray& args)
             dst.copyFrom (0, pos, io, 0, 0, n);
             dst.copyFrom (1, pos, io, plugin->getTotalNumOutputChannels() > 1 ? 1 : 0, 0, n);
         }
+        const double tailSec = plugin->getTailLengthSeconds();
         plugin->releaseResources();
         plugin->setPlayHead (nullptr);
 
@@ -317,7 +318,7 @@ int cmdBatch (AudioPluginFormatManager& fm, const StringArray& args)
         w.reset();
 
         float peak = jmax (dst.getMagnitude (0, 0, total), dst.getMagnitude (1, 0, total));
-        out ("OK " + jobName + "  peak=" + String (Decibels::gainToDecibels (peak), 2) + " dBFS  " + applied);
+        out ("OK " + jobName + "  peak=" + String (Decibels::gainToDecibels (peak), 2) + " dBFS  tail=" + String (tailSec, 1) + " s  " + applied);
     }
     return 0;
 }
