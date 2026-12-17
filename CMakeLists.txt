@@ -1,11 +1,11 @@
 ﻿cmake_minimum_required(VERSION 3.22)
 
-project(BigVoix VERSION 1.0.0 LANGUAGES C CXX)
+project(BigVoix VERSION 1.0.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<?$<?CONFIG:Debug>:Debug>")
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 if (NOT TARGET juce::juce_audio_utils)
     add_subdirectory(JUCE EXCLUDE_FROM_ALL)
@@ -35,15 +35,6 @@ juce_add_plugin(BigVoix
     AU_MAIN_TYPE "kAudioUnitType_Effect"
     AAX_CATEGORY "AAX_ePlugInCategory_Dynamics"
 )
-
-if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/clap-juce-extensions/CMakeLists.txt")
-    add_subdirectory(clap-juce-extensions EXCLUDE_FROM_ALL)
-    clap_juce_extensions_plugin(
-        TARGET BigVoix
-        CLAP_ID "com.bigaudio.bigvoix"
-        CLAP_FEATURES "audio-effect" "vocal" "compressor" "equalizer" "reverb" "delay"
-    )
-endif()
 
 target_sources(BigVoix
     PRIVATE
@@ -92,4 +83,3 @@ target_link_libraries(BigVoix
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags
 )
-

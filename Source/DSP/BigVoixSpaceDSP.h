@@ -44,7 +44,8 @@ namespace BigVoixDSP
                           : (relCoeff * envLinear + (1.0f - relCoeff) * peak);
 
                 const float envDb   = gainToDb(envLinear);
-                const float attenDb = std::min(7.5f, computeSoftKneeGrDb(envDb, -34.0f, 3.8f, 6.0f));
+                // Ducking discret (~1-2 dB) : les effets restent présents pendant le chant
+                const float attenDb = std::min(kMaxDuckDb, computeSoftKneeGrDb(envDb, -34.0f, 3.8f, 6.0f));
                 if (attenDb > maxAttenDb)
                     maxAttenDb = attenDb;
 
@@ -60,6 +61,8 @@ namespace BigVoixDSP
         }
 
     private:
+        static constexpr float kMaxDuckDb = 1.5f;
+
         double sr        = 44100.0;
         float  attCoeff  = 0.99f;
         float  relCoeff  = 0.9995f;
@@ -142,16 +145,19 @@ namespace BigVoixDSP
                 32.0f,
                 static_cast<float>(bufSize - 16));
 
-            sendSmoothed.setTargetValue(targetSend * 0.70f);
-            feedSmoothed.setTargetValue(std::clamp(dlyFeedPct * 0.01f, 0.0f, 0.95f));
+            // Courbe d'envoi progressive : 100 % → écho à -4,5 dB, 50 % → -19,5 dB
+            sendSmoothed.setTargetValue(0.715f * std::pow(targetSend, 2.5f));
+            // Feedback : 30 % → chaque répétition perd ~9 dB ; plafonné pour rester stable filtre ouvert
+            feedSmoothed.setTargetValue(std::clamp(dlyFeedPct * 0.012f, 0.0f, 0.97f));
             delaySamplesSmoothed.setTargetValue(targetDelaySamples);
             cutGateSmoothed.setTargetValue(dlyOutputCut ? 0.0f : 1.0f);
 
             const float fNorm  = std::clamp(dlyFilterPct * 0.01f, 0.0f, 1.0f);
-            const float hpFreq = 140.0f + 560.0f * fNorm;
-            const float lpFreq = 8500.0f * std::pow(1900.0f / 8500.0f, fNorm);
-            loopHpf.setHighPass(hpFreq, 0.75f, sr);
-            loopLpf.setLowPass(lpFreq, 0.75f, sr);
+            // 0 % = écho plein spectre ; 50 % ≈ 120 Hz–5,8 kHz ; 100 % = bande étroite autour de 1 kHz
+            const float hpFreq = 20.0f * std::pow(800.0f / 20.0f, fNorm);
+            const float lpFreq = 20000.0f * std::pow(1200.0f / 20000.0f, std::pow(fNorm, 1.15f));
+            loopHpf.setHighPass(hpFreq, 0.707f, sr);
+            loopLpf.setLowPass(lpFreq, 0.707f, sr);
 
             float maxTailPeak = 0.0f;
 
@@ -179,13 +185,15 @@ namespace BigVoixDSP
 
                 if (pingPongEnabled)
                 {
+                    // Ping-pong : l'écho gauche part à droite sans perte, le feedback s'applique à chaque aller-retour
                     nextInL = monoInSend + tapR * fbGain;
-                    nextInR = tapL * fbGain;
+                    nextInR = tapL;
                 }
                 else
                 {
-                    nextInL = (dryL * sendGain) + tapL * fbGain;
-                    nextInR = (dryR * sendGain) + tapR * fbGain;
+                    // Ping-pong désactivé : delay mono, centré (même entrée mono dans les deux lignes)
+                    nextInL = monoInSend + tapL * fbGain;
+                    nextInR = monoInSend + tapR * fbGain;
                 }
 
                 delayLineL[static_cast<size_t>(writePos)] = loopLpf.processSample(0, loopHpf.processSample(0, nextInL));
@@ -199,6 +207,9 @@ namespace BigVoixDSP
 
             sleepTracker.updateAfterBlock(sendActive, maxTailPeak * (dlyOutputCut ? 0.0f : 1.0f), numSamples);
         }
+
+        // Vrai tant que le delay tourne (envoi actif ou queue encore audible)
+        bool isAwake() const noexcept { return !sleepTracker.sleeping; }
 
     private:
         double sr      = 44100.0;
@@ -219,20 +230,52 @@ namespace BigVoixDSP
         AutoSleepTracker sleepTracker;
     };
 
+    // Égaliseur de retour de reverb : passe-haut + passe-bas Butterworth 4e ordre (stéréo)
+    struct WetBandLimiter
+    {
+        std::array<ZeroLatBiquad, 2> hp, lp;
+
+        void set(float hpHz, float lpHz, double sampleRate) noexcept
+        {
+            static constexpr std::array<float, 2> qs { 0.5412f, 1.3066f };
+            for (size_t k = 0; k < 2; ++k)
+            {
+                hp[k].setHighPass(hpHz, qs[k], sampleRate);
+                lp[k].setLowPass(lpHz, qs[k], sampleRate);
+            }
+        }
+
+        void reset() noexcept
+        {
+            for (auto& f : hp) f.reset();
+            for (auto& f : lp) f.reset();
+        }
+
+        inline float process(int ch, float x) noexcept
+        {
+            for (auto& f : hp) x = f.processSample(ch, x);
+            for (auto& f : lp) x = f.processSample(ch, x);
+            return x;
+        }
+    };
+
     class ParallelReverbsRack
     {
     public:
+        // Calage (mesuré) : 0 = Short, 1 = Small, 2 = Big, 3 = Lush
+        static constexpr std::array<float, 4> kWetGain   {{ 0.70f, 0.195f, 0.158f, 0.45f }};
+        static constexpr std::array<float, 4> kRoomSize  {{ 0.00f, 0.60f, 0.83f, 0.955f }};
+        static constexpr std::array<float, 4> kDamping   {{ 0.55f, 0.60f, 0.60f, 0.50f }};
+        static constexpr std::array<float, 4> kWidth     {{ 0.85f, 1.00f, 1.00f, 1.00f }};
+        static constexpr std::array<float, 4> kWetHpHz   {{ 150.0f, 300.0f, 240.0f, 480.0f }};
+        static constexpr std::array<float, 4> kWetLpHz   {{ 3800.0f, 3600.0f, 3700.0f, 3000.0f }};
+        // Short = petite pièce : moteur à lignes raccourcies (temps de réverbération ~0,35 s)
+        static constexpr double kShortTimeScale = 0.45;
+
         void prepare(double sampleRate, int maxBlockSize) noexcept
         {
             sr = sampleRate;
             const float fSr = static_cast<float>(sr);
-
-            shortBufSize = 16384;
-            shortBufMask = shortBufSize - 1;
-            shortLineL.assign(static_cast<size_t>(shortBufSize), 0.0f);
-            shortLineR.assign(static_cast<size_t>(shortBufSize), 0.0f);
-            shortWritePos = 0;
-            shortDampLpf.setCutoff(5200.0f, sr);
 
             juce::dsp::ProcessSpec spec{};
             spec.sampleRate       = sr;
@@ -246,39 +289,22 @@ namespace BigVoixDSP
                 sendSmoothed[m].setCurrentAndTargetValue(0.0f);
                 cutSmoothed[m].setCurrentAndTargetValue(1.0f);
 
-                postHpf[m].setCutoff(190.0f, sr);
+                wetFilter[m].set(kWetHpHz[m], kWetLpHz[m], sr);
                 sleepTrackers[m].prepare(sr);
                 scratchBuffers[m].setSize(2, std::max(1, maxBlockSize), false, true, false);
-            }
 
-            smallReverb.prepare(spec);
-            bigReverb.prepare(spec);
-            lushReverb.prepare(spec);
+                auto specM = spec;
+                if (m == 0)
+                    specM.sampleRate = sr * kShortTimeScale;
+                engines[m].prepare(specM);
 
-            {
-                juce::dsp::Reverb::Parameters pSmall;
-                pSmall.roomSize = 0.46f;
-                pSmall.damping  = 0.42f;
-                pSmall.wetLevel = 1.0f;
-                pSmall.dryLevel = 0.0f;
-                pSmall.width    = 0.95f;
-                smallReverb.setParameters(pSmall);
-
-                juce::dsp::Reverb::Parameters pBig;
-                pBig.roomSize = 0.78f;
-                pBig.damping  = 0.30f;
-                pBig.wetLevel = 1.0f;
-                pBig.dryLevel = 0.0f;
-                pBig.width    = 1.0f;
-                bigReverb.setParameters(pBig);
-
-                juce::dsp::Reverb::Parameters pLush;
-                pLush.roomSize = 0.91f;
-                pLush.damping  = 0.18f;
-                pLush.wetLevel = 1.0f;
-                pLush.dryLevel = 0.0f;
-                pLush.width    = 1.0f;
-                lushReverb.setParameters(pLush);
+                juce::dsp::Reverb::Parameters p;
+                p.roomSize = kRoomSize[m];
+                p.damping  = kDamping[m];
+                p.wetLevel = 1.0f;
+                p.dryLevel = 0.0f;
+                p.width    = kWidth[m];
+                engines[m].setParameters(p);
             }
 
             lushModBufSize = 8192;
@@ -293,22 +319,15 @@ namespace BigVoixDSP
 
         void reset() noexcept
         {
-            std::fill(shortLineL.begin(), shortLineL.end(), 0.0f);
-            std::fill(shortLineR.begin(), shortLineR.end(), 0.0f);
             std::fill(lushModL.begin(), lushModL.end(), 0.0f);
             std::fill(lushModR.begin(), lushModR.end(), 0.0f);
-            shortWritePos   = 0;
             lushModWritePos = 0;
             lushLfoPhase    = 0.0f;
 
-            shortDampLpf.reset();
-            smallReverb.reset();
-            bigReverb.reset();
-            lushReverb.reset();
-
             for (size_t m = 0; m < 4; ++m)
             {
-                postHpf[m].reset();
+                engines[m].reset();
+                wetFilter[m].reset();
                 sleepTrackers[m].reset();
                 scratchBuffers[m].clear();
             }
@@ -331,12 +350,14 @@ namespace BigVoixDSP
             const float inPeak = std::max(buffer.getMagnitude(0, 0, numSamples),
                                           numChannels > 1 ? buffer.getMagnitude(1, 0, numSamples) : 0.0f);
 
-            const std::array<float, 4> targetSends {{
-                std::clamp(shortSendPct * 0.01f, 0.0f, 1.0f) * 0.55f,
-                std::clamp(smallSendPct * 0.01f, 0.0f, 1.0f) * 0.50f,
-                std::clamp(bigSendPct   * 0.01f, 0.0f, 1.0f) * 0.55f,
-                std::clamp(lushSendPct  * 0.01f, 0.0f, 1.0f) * 0.60f
-            }};
+            // Courbe d'envoi progressive (x^1,5) : 50 % ≈ -9 dB par rapport à 100 %
+            const std::array<float, 4> sendPct {{ shortSendPct, smallSendPct, bigSendPct, lushSendPct }};
+            std::array<float, 4> targetSends {};
+            for (size_t m = 0; m < 4; ++m)
+            {
+                const float a = std::clamp(sendPct[m] * 0.01f, 0.0f, 1.0f);
+                targetSends[m] = a * std::sqrt(a) * kWetGain[m];
+            }
 
             const std::array<bool, 4> indivCuts {{ shortCut, smallCut, bigCut, lushCut }};
 
@@ -350,75 +371,31 @@ namespace BigVoixDSP
                 if (sleepTrackers[m].checkShouldSkipBlock(sendActive, inPeak))
                 {
                     ++sleepingModulesCounter;
-                    runEngine[m] = false;
+                    continue;
                 }
-                else
-                {
-                    runEngine[m] = true;
-                    if (scratchBuffers[m].getNumSamples() < numSamples)
-                        scratchBuffers[m].setSize(2, numSamples, false, false, true);
 
-                    float* sL = scratchBuffers[m].getWritePointer(0);
-                    float* sR = scratchBuffers[m].getWritePointer(1);
-                    for (int i = 0; i < numSamples; ++i)
-                    {
-                        const float sg = sendSmoothed[m].getNextValue();
-                        sL[i] = mainL[i] * sg;
-                        sR[i] = mainR[i] * sg;
-                    }
-                }
-            }
+                runEngine[m] = true;
+                if (scratchBuffers[m].getNumSamples() < numSamples)
+                    scratchBuffers[m].setSize(2, numSamples, false, false, true);
 
-            const float fSr = static_cast<float>(sr);
-
-            if (runEngine[0])
-            {
-                float* sL = scratchBuffers[0].getWritePointer(0);
-                float* sR = scratchBuffers[0].getWritePointer(1);
-
-                static constexpr std::array<float, 6> tapsMsL  {{ 4.3f, 9.7f, 15.2f, 23.8f, 34.1f, 47.5f }};
-                static constexpr std::array<float, 6> tapsMsR  {{ 5.1f, 11.3f, 17.9f, 26.4f, 37.8f, 52.2f }};
-                static constexpr std::array<float, 6> tapGains {{ 0.50f, -0.38f, 0.30f, 0.24f, -0.18f, 0.13f }};
-
+                float* sL = scratchBuffers[m].getWritePointer(0);
+                float* sR = scratchBuffers[m].getWritePointer(1);
                 for (int i = 0; i < numSamples; ++i)
                 {
-                    float accL = 0.0f;
-                    float accR = 0.0f;
-                    for (size_t t = 0; t < 6; ++t)
-                    {
-                        accL += readDelayHermite4Pt(shortLineL, shortWritePos, tapsMsL[t] * 0.001f * fSr, shortBufMask) * tapGains[t];
-                        accR += readDelayHermite4Pt(shortLineR, shortWritePos, tapsMsR[t] * 0.001f * fSr, shortBufMask) * tapGains[t];
-                    }
-
-                    shortLineL[static_cast<size_t>(shortWritePos)] = shortDampLpf.processLowPass(0, sL[i] + accR * 0.22f);
-                    shortLineR[static_cast<size_t>(shortWritePos)] = shortDampLpf.processLowPass(1, sR[i] + accL * 0.22f);
-                    shortWritePos = (shortWritePos + 1) & shortBufMask;
-
-                    sL[i] = accL;
-                    sR[i] = accR;
+                    const float sg = sendSmoothed[m].getNextValue();
+                    sL[i] = mainL[i] * sg;
+                    sR[i] = mainR[i] * sg;
                 }
-            }
 
-            if (runEngine[1])
-            {
-                juce::dsp::AudioBlock<float> blk(scratchBuffers[1].getArrayOfWritePointers(), 2, static_cast<size_t>(numSamples));
+                juce::dsp::AudioBlock<float> blk(scratchBuffers[m].getArrayOfWritePointers(), 2, static_cast<size_t>(numSamples));
                 juce::dsp::ProcessContextReplacing<float> ctx(blk);
-                smallReverb.process(ctx);
-            }
-
-            if (runEngine[2])
-            {
-                juce::dsp::AudioBlock<float> blk(scratchBuffers[2].getArrayOfWritePointers(), 2, static_cast<size_t>(numSamples));
-                juce::dsp::ProcessContextReplacing<float> ctx(blk);
-                bigReverb.process(ctx);
+                engines[m].process(ctx);
             }
 
             if (runEngine[3])
             {
-                juce::dsp::AudioBlock<float> blk(scratchBuffers[3].getArrayOfWritePointers(), 2, static_cast<size_t>(numSamples));
-                juce::dsp::ProcessContextReplacing<float> ctx(blk);
-                lushReverb.process(ctx);
-
+                // Lush : modulation lente de la queue (chorus de reverb)
+                const float fSr = static_cast<float>(sr);
                 float* sL = scratchBuffers[3].getWritePointer(0);
                 float* sR = scratchBuffers[3].getWritePointer(1);
                 const float baseModDly = 0.012f * fSr;
@@ -454,8 +431,9 @@ namespace BigVoixDSP
 
                 for (int i = 0; i < numSamples; ++i)
                 {
-                    const float cleanL = postHpf[m].processHighPass(0, revL[i]);
-                    const float cleanR = postHpf[m].processHighPass(1, revR[i]);
+                    // Retour de reverb sans boue ni sifflantes : bande ~200 Hz–4 kHz, pentes raides
+                    const float cleanL = wetFilter[m].process(0, revL[i]);
+                    const float cleanR = wetFilter[m].process(1, revR[i]);
 
                     const float absVal = std::max(std::abs(cleanL), std::abs(cleanR));
                     if (absVal > maxTail)
@@ -475,18 +453,13 @@ namespace BigVoixDSP
             }
         }
 
+        // Vrai tant que la reverb m (0 = Short, 1 = Small, 2 = Big, 3 = Lush) tourne
+        bool isEngineAwake(size_t m) const noexcept { return m < 4 && !sleepTrackers[m].sleeping; }
+
     private:
         double sr = 44100.0;
 
-        int shortBufSize  = 16384;
-        int shortBufMask  = 16383;
-        int shortWritePos = 0;
-        std::vector<float> shortLineL, shortLineR;
-        ZeroLatFirstOrderFilter shortDampLpf;
-
-        juce::dsp::Reverb smallReverb;
-        juce::dsp::Reverb bigReverb;
-        juce::dsp::Reverb lushReverb;
+        std::array<juce::dsp::Reverb, 4> engines;
 
         int lushModBufSize  = 8192;
         int lushModBufMask  = 8191;
@@ -495,8 +468,8 @@ namespace BigVoixDSP
         float lushLfoInc    = 0.0001f;
         std::vector<float> lushModL, lushModR;
 
+        std::array<WetBandLimiter, 4>           wetFilter;
         std::array<juce::AudioBuffer<float>, 4> scratchBuffers;
-        std::array<ZeroLatFirstOrderFilter, 4>  postHpf;
         std::array<AutoSleepTracker, 4>         sleepTrackers;
         std::array<juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear>, 4> sendSmoothed;
         std::array<juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear>, 4> cutSmoothed;
@@ -511,8 +484,8 @@ namespace BigVoixDSP
             outGainSmoothed.reset(sr, 0.025);
             outGainSmoothed.setCurrentAndTargetValue(1.0f);
 
-            hpf100Order1.setCutoff(100.0f, sr);
-            hpf100Order2.setHighPass(100.0f, 1.0f, sr);
+            // Anti-sub de sortie (2e ordre 40 Hz) : le vrai low cut est à l'entrée
+            subCutFilter.setHighPass(40.0f, 0.707f, sr);
 
             rmsBallisticCoeff = std::exp(-1.0f / (static_cast<float>(sr) * 0.250f));
             limiterRelCoeff   = std::exp(-1.0f / (static_cast<float>(sr) * 0.040f));
@@ -521,8 +494,7 @@ namespace BigVoixDSP
 
         void reset() noexcept
         {
-            hpf100Order1.reset();
-            hpf100Order2.reset();
+            subCutFilter.reset();
             rmsSquaredState = 0.0f;
             limiterGainLin  = 1.0f;
         }
@@ -550,8 +522,8 @@ namespace BigVoixDSP
 
                 if (lowCutEnabled)
                 {
-                    sL = hpf100Order2.processSample(0, hpf100Order1.processHighPass(0, sL));
-                    sR = hpf100Order2.processSample(1, hpf100Order1.processHighPass(1, sR));
+                    sL = subCutFilter.processSample(0, sL);
+                    sR = subCutFilter.processSample(1, sR);
                 }
 
                 const float g = outGainSmoothed.getNextValue();
@@ -590,8 +562,7 @@ namespace BigVoixDSP
         double sr = 44100.0;
         juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> outGainSmoothed;
 
-        ZeroLatFirstOrderFilter hpf100Order1;
-        ZeroLatBiquad           hpf100Order2;
+        ZeroLatBiquad subCutFilter;
 
         float rmsBallisticCoeff = 0.999f;
         float rmsSquaredState   = 0.0f;

@@ -249,6 +249,24 @@ public:
         const auto r = button.getLocalBounds().toFloat().reduced(1.5f);
         const bool toggled = button.getToggleState();
 
+        // 0. Titre "COMP" sous le gros knob : toggled == true signifie compression coupée
+        if (button.getProperties().getWithDefault("isCompTitle", false))
+        {
+            const bool active    = !toggled;
+            const bool globalOff = button.getProperties().getWithDefault("globalBypassed", false);
+            g.setColour((active && !globalOff) ? (shouldDrawButtonAsHighlighted ? lavenderAccent : juce::Colours::white)
+                                               : textDisabled);
+            g.setFont(makeFont(30.0f, true, true));
+            g.drawText(button.getButtonText(), r, juce::Justification::centred, false);
+
+            if (!active)
+            {
+                g.setColour(clipRed.withAlpha(0.85f));
+                g.drawLine(r.getCentreX() - 52.0f, r.getCentreY(), r.getCentreX() + 52.0f, r.getCentreY(), 2.8f);
+            }
+            return;
+        }
+
         // 1. Titres de sections cliquables (EQ, FX, DLY, REV) : toggled == true signifie Bypassé/Cut
         if (button.getProperties().getWithDefault("isSectionHeader", false))
         {

@@ -48,11 +48,22 @@ public:
     void paint(juce::Graphics& g) override;
     void paintOverChildren(juce::Graphics& g) override;
     void resized() override;
-
     void mouseDown(const juce::MouseEvent& e) override;
+    void mouseMove(const juce::MouseEvent& e) override;
 
 private:
     void timerCallback() override;
+    bool isBypassHotspot(juce::Point<float> editorPos) const;
+
+    // Écoute tous les clics (éditeur + enfants) pour annuler "Auto input" au clic ailleurs.
+    // Objet séparé : enregistrer l'éditeur comme son propre listener doublerait ses mouseDown.
+    struct ClickAwayListener final : public juce::MouseListener
+    {
+        explicit ClickAwayListener(BigVoixAudioProcessorEditor& o) : owner(o) {}
+        void mouseDown(const juce::MouseEvent& e) override;
+        BigVoixAudioProcessorEditor& owner;
+    };
+    ClickAwayListener clickAwayListener { *this };
 
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
     using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
@@ -85,6 +96,9 @@ private:
 
     BigVoixKnob compKnob;
     std::unique_ptr<SliderAttachment> compAttachment;
+
+    juce::ToggleButton compTitleBtn { "COMP" };
+    std::unique_ptr<ButtonAttachment> compBypassAttachment;
 
     juce::ToggleButton eqTitleBtn { "EQ" };
     BigVoixKnob        eqLowKnob, eqMidKnob, eqHiKnob, eqAirKnob;
@@ -131,4 +145,3 @@ private:
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BigVoixAudioProcessorEditor)
 };
-

@@ -1,0 +1,9 @@
+p0 | Program=Startup Vocal
+p1 | Program=Modern Pop Lead
+p2 | Program=Rap Upfront Punch
+p3 | Program=Intimate Velvet
+p4 | Program=Wide Stereo Harmonies
+p5 | Program=Cloudy Trap Adlib
+p6 | Program=Vintage Radio Intro
+p7 | Program=Broadcast & Podcast Pro
+p8 | Program=R&B Silk & Lush

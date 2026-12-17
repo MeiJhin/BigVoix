@@ -266,8 +266,9 @@ namespace BigVoixDSP
             rmsBallisticCoeff = std::exp(-1.0f / (static_cast<float>(sr) * 0.300f));
             rmsSquaredState   = 0.0f;
 
-            hpf90Order1.setCutoff(90.0f, sr);
-            hpf90Order2.setHighPass(90.0f, 1.0f, sr);
+            // Low cut 3e ordre (1er + 2e ordre Q 1) à 108 Hz : avec l'anti-sub de sortie, ≈ -13 dB à 63 Hz
+            lowCutOrder1.setCutoff(108.0f, sr);
+            lowCutOrder2.setHighPass(108.0f, 1.0f, sr);
 
             targetAnalysisSamples = static_cast<int64_t>(sr * 10.0);
             reset();
@@ -275,8 +276,8 @@ namespace BigVoixDSP
 
         void reset() noexcept
         {
-            hpf90Order1.reset();
-            hpf90Order2.reset();
+            lowCutOrder1.reset();
+            lowCutOrder2.reset();
             rmsSquaredState = 0.0f;
             cancelAutoInput();
         }
@@ -344,8 +345,8 @@ namespace BigVoixDSP
 
                 if (lowCutEnabled)
                 {
-                    sL = hpf90Order2.processSample(0, hpf90Order1.processHighPass(0, sL));
-                    sR = hpf90Order2.processSample(1, hpf90Order1.processHighPass(1, sR));
+                    sL = lowCutOrder2.processSample(0, lowCutOrder1.processHighPass(0, sL));
+                    sR = lowCutOrder2.processSample(1, lowCutOrder1.processHighPass(1, sR));
                 }
 
                 chL[i] = sL;
@@ -403,8 +404,8 @@ namespace BigVoixDSP
         float rmsBallisticCoeff = 0.999f;
         float rmsSquaredState   = 0.0f;
 
-        ZeroLatFirstOrderFilter hpf90Order1;
-        ZeroLatBiquad           hpf90Order2;
+        ZeroLatFirstOrderFilter lowCutOrder1;
+        ZeroLatBiquad           lowCutOrder2;
 
         bool    analyzingActive       = false;
         bool    resultReadyToApply    = false;
@@ -414,6 +415,10 @@ namespace BigVoixDSP
         float   computedNewInGainDb   = 0.0f;
     };
 
+    // COMP : compresseur crête feed-forward, densité calée sur la référence, volume constant.
+    // 0 % compresse déjà (seuil -29 dBFS, ratio 2,5) ; jusqu'à 70 % le seuil descend doucement ;
+    // de 70 à 100 % il passe en mode limiteur (ratio jusqu'à 14). Le make-up garde le niveau d'une
+    // voix dans la zone BEST (≈ -20…-18 dBFS RMS) identique quel que soit le réglage.
     class ThreeStageVocalComp
     {
     public:
@@ -422,133 +427,99 @@ namespace BigVoixDSP
             sr = sampleRate;
             compSmoothed.reset(sr, 0.025);
             compSmoothed.setCurrentAndTargetValue(0.70f);
+            activeMix.reset(sr, 0.020);
+            activeMix.setCurrentAndTargetValue(1.0f);
 
             sidechainHpf.setCutoff(95.0f, sr);
+            attCoeff = std::exp(-1.0f / (static_cast<float>(sr) * 0.002f));
+            relCoeff = std::exp(-1.0f / (static_cast<float>(sr) * 0.060f));
 
-            stage1AttCoeff = std::exp(-1.0f / (static_cast<float>(sr) * 0.018f));
-            stage1RelCoeff = std::exp(-1.0f / (static_cast<float>(sr) * 0.180f));
-
-            stage2AttCoeff = std::exp(-1.0f / (static_cast<float>(sr) * 0.0015f));
-            stage2RelCoeff = std::exp(-1.0f / (static_cast<float>(sr) * 0.065f));
-
-            stage3AttCoeff = std::exp(-1.0f / (static_cast<float>(sr) * 0.0002f));
-            stage3RelCoeff = std::exp(-1.0f / (static_cast<float>(sr) * 0.035f));
-
+            updateCurve(0.70f);
             reset();
         }
 
         void reset() noexcept
         {
             sidechainHpf.reset();
-            envStage1 = 0.0f;
-            envStage2 = 0.0f;
-            envStage3 = 0.0f;
+            env = 0.0f;
         }
 
         template <typename TelemetryType>
-        void process(juce::AudioBuffer<float>& buffer, float compPct, TelemetryType& telemetry) noexcept
+        void process(juce::AudioBuffer<float>& buffer, float compPct, bool bypassed, TelemetryType& telemetry) noexcept
         {
             compSmoothed.setTargetValue(std::clamp(compPct * 0.01f, 0.0f, 1.0f));
+            activeMix.setTargetValue(bypassed ? 0.0f : 1.0f);
 
             const int numSamples  = buffer.getNumSamples();
             const int numChannels = buffer.getNumChannels();
             float* chL = buffer.getWritePointer(0);
             float* chR = numChannels > 1 ? buffer.getWritePointer(1) : chL;
 
-            float maxTotalGrDb = 0.0f;
+            if (bypassed && !activeMix.isSmoothing())
+            {
+                compSmoothed.skip(numSamples);
+                telemetry.compGainReductionDb.store(0.0f, std::memory_order_relaxed);
+                return;
+            }
+
+            float maxGrDb = 0.0f;
 
             for (int i = 0; i < numSamples; ++i)
             {
-                const float c = compSmoothed.getNextValue();
-                if (c <= 0.001f)
-                    continue;
+                if (compSmoothed.isSmoothing())
+                    updateCurve(compSmoothed.getNextValue());
 
+                const float mix = activeMix.getNextValue();
                 const float inL = chL[i];
                 const float inR = chR[i];
 
                 const float scL = sidechainHpf.processHighPass(0, inL);
                 const float scR = sidechainHpf.processHighPass(1, inR);
                 const float scPeak = std::max(std::abs(scL), std::abs(scR));
+                env = (scPeak > env) ? (attCoeff * env + (1.0f - attCoeff) * scPeak)
+                                     : (relCoeff * env + (1.0f - relCoeff) * scPeak);
 
-                // Étage 1 : Compression douce parallèle (0..50%)
-                const float stage1Drive = std::clamp(c * 2.0f, 0.0f, 1.0f);
-                envStage1 = (scPeak > envStage1)
-                          ? (stage1AttCoeff * envStage1 + (1.0f - stage1AttCoeff) * scPeak)
-                          : (stage1RelCoeff * envStage1 + (1.0f - stage1RelCoeff) * scPeak);
+                const float grDb = computeSoftKneeGrDb(gainToDb(env), threshDb, ratio, kKneeDb);
+                if (grDb > maxGrDb)
+                    maxGrDb = grDb;
 
-                const float s1ThreshDb = -10.0f - 18.0f * stage1Drive;
-                const float s1GrDb     = computeSoftKneeGrDb(gainToDb(envStage1), s1ThreshDb, 2.6f, 8.0f);
-                const float s1GainLin  = dbToGain(-s1GrDb);
-                const float s1WetMix   = 0.70f * std::pow(stage1Drive, 0.75f);
-
-                float sigL = inL * (1.0f - s1WetMix) + (inL * s1GainLin) * s1WetMix;
-                float sigR = inR * (1.0f - s1WetMix) + (inR * s1GainLin) * s1WetMix;
-
-                // Étage 2 : Compression agressive en série (50..100%)
-                const float stage2Drive = std::clamp((c - 0.20f) / 0.80f, 0.0f, 1.0f);
-                float s2GrDb = 0.0f;
-                if (stage2Drive > 0.001f)
-                {
-                    const float s1Peak = std::max(std::abs(sigL), std::abs(sigR));
-                    envStage2 = (s1Peak > envStage2)
-                              ? (stage2AttCoeff * envStage2 + (1.0f - stage2AttCoeff) * s1Peak)
-                              : (stage2RelCoeff * envStage2 + (1.0f - stage2RelCoeff) * s1Peak);
-
-                    const float s2ThreshDb = -8.0f - 18.0f * stage2Drive;
-                    const float s2Ratio    = 3.2f + 4.8f * stage2Drive;
-                    s2GrDb = computeSoftKneeGrDb(gainToDb(envStage2), s2ThreshDb, s2Ratio, 3.5f);
-                    const float s2GainLin = dbToGain(-s2GrDb);
-
-                    sigL *= s2GainLin;
-                    sigR *= s2GainLin;
-                }
-
-                // Étage 3 : Limiteur de crêtes (> 75%)
-                const float stage3Drive = std::clamp((c - 0.70f) / 0.30f, 0.0f, 1.0f);
-                float s3GrDb = 0.0f;
-                if (stage3Drive > 0.001f)
-                {
-                    const float s2Peak = std::max(std::abs(sigL), std::abs(sigR));
-                    envStage3 = (s2Peak > envStage3)
-                              ? (stage3AttCoeff * envStage3 + (1.0f - stage3AttCoeff) * s2Peak)
-                              : (stage3RelCoeff * envStage3 + (1.0f - stage3RelCoeff) * s2Peak);
-
-                    const float s3CeilingDb = -6.0f - 8.0f * stage3Drive;
-                    s3GrDb = computeSoftKneeGrDb(gainToDb(envStage3), s3CeilingDb, 20.0f, 1.5f);
-                    const float s3GainLin = dbToGain(-s3GrDb);
-
-                    sigL *= s3GainLin;
-                    sigR *= s3GainLin;
-                }
-
-                const float makeupDb = (3.2f * stage1Drive * s1WetMix)
-                                     + (5.8f * stage2Drive)
-                                     + (2.4f * stage3Drive);
-                const float makeupLin = dbToGain(makeupDb);
-
-                chL[i] = sigL * makeupLin;
-                chR[i] = sigR * makeupLin;
-
-                const float sampleTotalGr = (s1GrDb * s1WetMix) + s2GrDb + s3GrDb;
-                if (sampleTotalGr > maxTotalGrDb)
-                    maxTotalGrDb = sampleTotalGr;
+                const float g = 1.0f + (dbToGain(makeupDb - grDb) - 1.0f) * mix;
+                chL[i] = inL * g;
+                chR[i] = inR * g;
             }
 
-            telemetry.compGainReductionDb.store(maxTotalGrDb, std::memory_order_relaxed);
+            telemetry.compGainReductionDb.store(maxGrDb, std::memory_order_relaxed);
         }
 
     private:
+        static constexpr float kKneeDb = 10.0f;
+
+        void updateCurve(float c) noexcept
+        {
+            if (c <= 0.7f)
+            {
+                const float t = c / 0.7f;
+                threshDb = -29.0f - 3.0f * t * t;
+                ratio    = 2.5f;
+                makeupDb = 7.35f + 1.8f * t * t;
+            }
+            else
+            {
+                const float u = (c - 0.7f) / 0.3f;
+                threshDb = -32.0f - 6.0f * u;
+                ratio    = 2.5f * std::pow(14.0f / 2.5f, u);
+                makeupDb = 9.15f + 9.65f * std::pow(u, 0.82f);
+            }
+        }
+
         double sr = 44100.0;
         juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> compSmoothed;
+        juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> activeMix;
         ZeroLatFirstOrderFilter sidechainHpf;
 
-        float stage1AttCoeff = 0.99f, stage1RelCoeff = 0.999f;
-        float stage2AttCoeff = 0.99f, stage2RelCoeff = 0.999f;
-        float stage3AttCoeff = 0.99f, stage3RelCoeff = 0.999f;
-
-        float envStage1 = 0.0f;
-        float envStage2 = 0.0f;
-        float envStage3 = 0.0f;
+        float attCoeff = 0.99f, relCoeff = 0.999f;
+        float env      = 0.0f;
+        float threshDb = -32.0f, ratio = 2.5f, makeupDb = 9.15f;
     };
 
     class VocalEQ4Band
@@ -568,10 +539,13 @@ namespace BigVoixDSP
             hiDbSmoothed.setCurrentAndTargetValue(0.0f);
             airDbSmoothed.setCurrentAndTargetValue(0.0f);
 
-            secretMudCut.setPeakingBell(260.0f, 1.15f, -1.6f, sr);
-            secretPresenceLift.setPeakingBell(2400.0f, 0.90f, 1.2f, sr);
+            // EQ invisible : léger creux ~630 Hz + plateau de présence au-dessus de ~1,3 kHz
+            secretMudCut.setPeakingBell(630.0f, 1.0f, -1.2f, sr);
+            secretPresenceLift.setHighShelf(1280.0f, 0.60f, 1.2f, sr);
 
-            airHighBandExtractor.setHighPass(9800.0f, 0.707f, sr);
+            // Air sélectif (shelf dynamique) : quand la bande des sifflantes (~6 kHz) domine le signal,
+            // le boost d'Air est réduit ; sur les voyelles il reste entier
+            airSibBand.setBandPass0dB(6000.0f, 1.2f, sr);
             airDynAttCoeff = std::exp(-1.0f / (static_cast<float>(sr) * 0.001f));
             airDynRelCoeff = std::exp(-1.0f / (static_cast<float>(sr) * 0.050f));
 
@@ -587,8 +561,10 @@ namespace BigVoixDSP
             midBell.reset();
             hiBell.reset();
             airShelf.reset();
-            airHighBandExtractor.reset();
-            airEnvLinear = 0.0f;
+            airCompBell.reset();
+            airSibBand.reset();
+            airSibEnv   = 0.0f;
+            airBroadEnv = 0.0f;
         }
 
         template <typename TelemetryType>
@@ -630,29 +606,40 @@ namespace BigVoixDSP
                 sL = secretPresenceLift.processSample(0, secretMudCut.processSample(0, sL));
                 sR = secretPresenceLift.processSample(1, secretMudCut.processSample(1, sR));
 
-                sL = airShelf.processSample(0, hiBell.processSample(0, midBell.processSample(0, lowShelf.processSample(0, sL))));
-                sR = airShelf.processSample(1, hiBell.processSample(1, midBell.processSample(1, lowShelf.processSample(1, sR))));
+                sL = hiBell.processSample(0, midBell.processSample(0, lowShelf.processSample(0, sL)));
+                sR = hiBell.processSample(1, midBell.processSample(1, lowShelf.processSample(1, sR)));
+
+                const float airL = airCompBell.processSample(0, airShelf.processSample(0, sL));
+                const float airR = airCompBell.processSample(1, airShelf.processSample(1, sR));
 
                 if (curAir > 0.5f)
                 {
-                    const float hfL = airHighBandExtractor.processSample(0, sL);
-                    const float hfR = airHighBandExtractor.processSample(1, sR);
-                    const float hfPeak = std::max(std::abs(hfL), std::abs(hfR));
+                    const float dL = airSibBand.processSample(0, airL);
+                    const float dR = airSibBand.processSample(1, airR);
+                    const float sibPeak   = std::max(std::abs(dL), std::abs(dR));
+                    const float broadPeak = std::max(std::abs(airL), std::abs(airR));
 
-                    airEnvLinear = (hfPeak > airEnvLinear)
-                                 ? (airDynAttCoeff * airEnvLinear + (1.0f - airDynAttCoeff) * hfPeak)
-                                 : (airDynRelCoeff * airEnvLinear + (1.0f - airDynRelCoeff) * hfPeak);
+                    airSibEnv = (sibPeak > airSibEnv)
+                              ? (airDynAttCoeff * airSibEnv + (1.0f - airDynAttCoeff) * sibPeak)
+                              : (airDynRelCoeff * airSibEnv + (1.0f - airDynRelCoeff) * sibPeak);
+                    airBroadEnv = (broadPeak > airBroadEnv)
+                                ? (airDynAttCoeff * airBroadEnv + (1.0f - airDynAttCoeff) * broadPeak)
+                                : (airDynRelCoeff * airBroadEnv + (1.0f - airDynRelCoeff) * broadPeak);
 
-                    const float dynThreshDb = -16.0f - (curAir * 0.45f);
-                    const float maxClampDb  = curAir * 0.70f;
-                    const float dynGrDb     = std::min(maxClampDb,
-                                                       computeSoftKneeGrDb(gainToDb(airEnvLinear), dynThreshDb, 4.0f, 4.0f));
+                    const float sibOverBroadDb = gainToDb(airSibEnv) - gainToDb(airBroadEnv);
+                    const float dynGrDb = std::min(9.0f, computeSoftKneeGrDb(sibOverBroadDb, -12.0f, 4.0f, 6.0f));
                     if (dynGrDb > maxAirDynGrDb)
                         maxAirDynGrDb = dynGrDb;
 
-                    const float cancelGain = 1.0f - dbToGain(-dynGrDb);
-                    sL -= cancelGain * hfL;
-                    sR -= cancelGain * hfR;
+                    // On ne garde qu'une partie de ce que l'Air ajoute
+                    const float keep = dbToGain(-dynGrDb);
+                    sL += (airL - sL) * keep;
+                    sR += (airR - sR) * keep;
+                }
+                else
+                {
+                    sL = airL;
+                    sR = airR;
                 }
 
                 chL[i] = sL;
@@ -665,10 +652,23 @@ namespace BigVoixDSP
     private:
         void updateControllableBands(float lowDb, float midDb, float hiDb, float airDb) noexcept
         {
-            lowShelf.setLowShelf(140.0f, 0.707f, lowDb, sr);
-            midBell.setPeakingBell(1350.0f, 0.95f, midDb, sr);
-            hiBell.setPeakingBell(3500.0f, 1.05f, hiDb, sr);
-            airShelf.setHighShelf(10500.0f, 0.707f, airDb, sr);
+            // Courbes larges et musicales (calées par mesure sur bruit rose)
+            lowShelf.setLowShelf(99.0f, 0.44f, lowDb, sr);
+            midBell.setPeakingBell(706.0f, 0.354f, midDb, sr);
+            hiBell.setPeakingBell(3890.0f, 0.25f, hiDb, sr);
+            if (airDb >= 0.0f)
+            {
+                // Boost : plateau doux haut + léger creux compensatoire vers 5 kHz (air sans dureté).
+                // Le boost statique dépasse un peu la valeur affichée : la partie dynamique le reprend sur les "S".
+                const float boostDb = airDb * 1.15f;
+                airShelf.setHighShelf(9850.0f, 0.50f, boostDb, sr);
+                airCompBell.setPeakingBell(5000.0f, 0.70f, -boostDb * (4.0f / 15.0f), sr);
+            }
+            else
+            {
+                airShelf.setHighShelf(8800.0f, 0.66f, airDb, sr);
+                airCompBell.setPeakingBell(5000.0f, 0.70f, 0.0f, sr);
+            }
         }
 
         double sr = 44100.0;
@@ -680,7 +680,8 @@ namespace BigVoixDSP
         ZeroLatBiquad midBell;
         ZeroLatBiquad hiBell;
         ZeroLatBiquad airShelf;
-        ZeroLatBiquad airHighBandExtractor;
+        ZeroLatBiquad airCompBell;
+        ZeroLatBiquad airSibBand;
 
         juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> lowDbSmoothed;
         juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> midDbSmoothed;
@@ -689,7 +690,8 @@ namespace BigVoixDSP
 
         float airDynAttCoeff = 0.99f;
         float airDynRelCoeff = 0.999f;
-        float airEnvLinear   = 0.0f;
+        float airSibEnv      = 0.0f;
+        float airBroadEnv    = 0.0f;
     };
 
     class VocalFXRack
@@ -705,27 +707,22 @@ namespace BigVoixDSP
             doublerSmoothed.reset(sr, 0.025);
             chorusSmoothed.reset(sr, 0.025);
 
-            sibilanceFilter.setBandPass0dB(6400.0f, 1.9f, sr);
-            deEssAttCoeff = std::exp(-1.0f / (static_cast<float>(sr) * 0.0004f));
-            deEssRelCoeff = std::exp(-1.0f / (static_cast<float>(sr) * 0.040f));
+            // De-esser : bande large centrée haut (~9,5 kHz), détection relative au signal complet
+            sibilanceFilter.setBandPass0dB(9500.0f, 1.0f, sr);
+            deEssAttCoeff   = std::exp(-1.0f / (static_cast<float>(sr) * 0.0004f));
+            deEssRelCoeff   = std::exp(-1.0f / (static_cast<float>(sr) * 0.040f));
+            deEssBroadAtt   = std::exp(-1.0f / (static_cast<float>(sr) * 0.0010f));
+            deEssBroadRel   = std::exp(-1.0f / (static_cast<float>(sr) * 0.060f));
 
-            drivePreFilter.setBandPass0dB(1400.0f, 0.7f, sr);
-            drivePostLowPass.setCutoff(9500.0f, sr);
-            driveDcBlocker.setCutoff(20.0f, sr);
-
-            phoneHpf.setHighPass(80.0f, 0.85f, sr);
-            phoneLpf.setLowPass(18000.0f, 0.85f, sr);
+            setPhoneFilters(0.0f);
 
             modBufSize = 16384;
             modBufMask = modBufSize - 1;
             doublerBufL.assign(static_cast<size_t>(modBufSize), 0.0f);
-            doublerBufR.assign(static_cast<size_t>(modBufSize), 0.0f);
             chorusBufL.assign(static_cast<size_t>(modBufSize), 0.0f);
             chorusBufR.assign(static_cast<size_t>(modBufSize), 0.0f);
 
-            doublerBandHpf.setCutoff(200.0f, sr);
-            doublerBandLpf.setCutoff(7000.0f, sr);
-            chorusBandHpf.setCutoff(160.0f, sr);
+            doublerBandHpf.setHighPass(140.0f, 0.707f, sr);
 
             deEssSleep.prepare(sr);
             doublerSleep.prepare(sr);
@@ -737,24 +734,17 @@ namespace BigVoixDSP
         void reset() noexcept
         {
             sibilanceFilter.reset();
-            drivePreFilter.reset();
-            drivePostLowPass.reset();
-            driveDcBlocker.reset();
-            phoneHpf.reset();
-            phoneLpf.reset();
+            for (auto& f : phoneHpf) f.reset();
+            for (auto& f : phoneLpf) f.reset();
             doublerBandHpf.reset();
-            doublerBandLpf.reset();
-            chorusBandHpf.reset();
 
             std::fill(doublerBufL.begin(), doublerBufL.end(), 0.0f);
-            std::fill(doublerBufR.begin(), doublerBufR.end(), 0.0f);
             std::fill(chorusBufL.begin(), chorusBufL.end(), 0.0f);
             std::fill(chorusBufR.begin(), chorusBufR.end(), 0.0f);
 
-            deEssEnv  = 0.0f;
+            deEssEnv      = 0.0f;
+            deEssBroadEnv = 0.0f;
             writePos  = 0;
-            dblPhase1 = 0.0f;
-            dblPhase2 = 1.5707963f;
             choPhaseL = 0.0f;
             choPhaseR = 3.1415926f;
 
@@ -800,14 +790,11 @@ namespace BigVoixDSP
             doublerSmoothed.setTargetValue(targetDoubler);
             chorusSmoothed.setTargetValue(targetChorus);
 
-            if (targetPhone > 0.001f)
-            {
-                const float pCurve = std::pow(targetPhone, 0.85f);
-                const float hpFreq = 80.0f + 500.0f * pCurve;
-                const float lpFreq = 18000.0f * std::pow(2400.0f / 18000.0f, pCurve);
-                phoneHpf.setHighPass(hpFreq, 0.90f + 0.6f * pCurve, sr);
-                phoneLpf.setLowPass(lpFreq, 0.90f + 0.6f * pCurve, sr);
-            }
+            // Phone : filtres recalculés une fois par bloc sur la valeur lissée courante
+            const float phoneBlockAmt = phoneSmoothed.getCurrentValue();
+            if (phoneBlockAmt > 0.001f || targetPhone > 0.001f)
+                setPhoneFilters(std::max(phoneBlockAmt, 0.0015f));
+            const float phoneMakeup = dbToGain(2.0f * std::min(1.0f, std::max(phoneBlockAmt, targetPhone) * 5.0f));
 
             const bool runDeEss   = !deEssSleep.checkShouldSkipBlock(targetDeEss > 0.001f, inPeak);
             const bool runDoubler = !doublerSleep.checkShouldSkipBlock(targetDoubler > 0.001f, inPeak);
@@ -818,8 +805,6 @@ namespace BigVoixDSP
             if (!runChorus)  ++sleepingModulesCounter;
 
             const float fSr     = static_cast<float>(sr);
-            const float dblInc1 = juce::MathConstants<float>::twoPi * 0.72f / fSr;
-            const float dblInc2 = juce::MathConstants<float>::twoPi * 0.91f / fSr;
             const float choInc  = juce::MathConstants<float>::twoPi * 1.15f / fSr;
 
             float maxDeEssGrDb  = 0.0f;
@@ -841,16 +826,24 @@ namespace BigVoixDSP
                 {
                     const float sibL = sibilanceFilter.processSample(0, sL);
                     const float sibR = sibilanceFilter.processSample(1, sR);
-                    const float sibPeak = std::max(std::abs(sibL), std::abs(sibR));
+                    const float sibPeak   = std::max(std::abs(sibL), std::abs(sibR));
+                    const float broadPeak = std::max(std::abs(sL), std::abs(sR));
 
                     deEssEnv = (sibPeak > deEssEnv)
                              ? (deEssAttCoeff * deEssEnv + (1.0f - deEssAttCoeff) * sibPeak)
                              : (deEssRelCoeff * deEssEnv + (1.0f - deEssRelCoeff) * sibPeak);
+                    deEssBroadEnv = (broadPeak > deEssBroadEnv)
+                                  ? (deEssBroadAtt * deEssBroadEnv + (1.0f - deEssBroadAtt) * broadPeak)
+                                  : (deEssBroadRel * deEssBroadEnv + (1.0f - deEssBroadRel) * broadPeak);
 
-                    const float threshDb = -10.0f - 28.0f * dEssAmt;
-                    const float maxRedDb = 16.0f * dEssAmt;
-                    const float grDb     = std::min(maxRedDb,
-                                                    computeSoftKneeGrDb(gainToDb(deEssEnv), threshDb, 6.0f, 3.0f));
+                    // Détection relative : n'agit que quand les aigus dominent (les "S"), pas sur les voyelles brillantes
+                    const float sibOverBroadDb = gainToDb(deEssEnv) - gainToDb(deEssBroadEnv);
+                    const float threshDb = kDeEssThreshBaseDb - kDeEssThreshSpanDb * dEssAmt;
+                    const float maxRedDb = kDeEssMaxRedBaseDb + kDeEssMaxRedSpanDb * dEssAmt;
+                    // Entrée progressive en bas de course (5 % ≈ -0,5 dB, 10 % ≈ -1 dB, 25 % ≈ -2 dB sur les "S")
+                    const float depth    = std::pow(std::min(1.0f, dEssAmt / 0.35f), 0.8f);
+                    const float grDb     = (deEssEnv < 1.0e-4f) ? 0.0f
+                                         : depth * std::min(maxRedDb, computeSoftKneeGrDb(sibOverBroadDb, threshDb, 4.0f, 6.0f));
                     if (grDb > maxDeEssGrDb)
                         maxDeEssGrDb = grDb;
 
@@ -861,54 +854,40 @@ namespace BigVoixDSP
 
                 if (drvAmt > 0.001f)
                 {
-                    const float preL = drivePreFilter.processSample(0, sL);
-                    const float preR = drivePreFilter.processSample(1, sR);
+                    // Saturation pleine bande (pas de bosse de médiums) : la couleur vient des harmoniques
+                    const float pregain = 1.0f + 8.0f * drvAmt;
+                    const float norm    = 0.5f / std::tanh(0.5f * pregain);   // une crête à -6 dBFS ressort au même niveau
+                    const float mix     = std::sqrt(drvAmt);
+                    const float trim    = dbToGain(-5.5f * drvAmt - 2.6f * drvAmt * drvAmt);
 
-                    const float pregain  = 1.5f + 7.5f * drvAmt;
-                    constexpr float bias = 0.14f;
-                    const float norm     = 1.0f / std::tanh(pregain * 0.8f);
-
-                    float satL = (std::tanh(preL * pregain + bias) - std::tanh(bias)) * norm;
-                    float satR = (std::tanh(preR * pregain + bias) - std::tanh(bias)) * norm;
-
-                    satL = drivePostLowPass.processLowPass(0, driveDcBlocker.processHighPass(0, satL));
-                    satR = drivePostLowPass.processLowPass(1, driveDcBlocker.processHighPass(1, satR));
-
-                    const float parallelGain = 0.72f * std::pow(drvAmt, 0.8f);
-                    sL = (sL + satL * parallelGain) / (1.0f + 0.30f * parallelGain);
-                    sR = (sR + satR * parallelGain) / (1.0f + 0.30f * parallelGain);
+                    const float satL = std::tanh(sL * pregain) * norm;
+                    const float satR = std::tanh(sR * pregain) * norm;
+                    sL = (sL + (satL - sL) * mix) * trim;
+                    sR = (sR + (satR - sR) * mix) * trim;
                 }
 
                 if (phnAmt > 0.001f)
                 {
-                    const float phL = phoneLpf.processSample(0, phoneHpf.processSample(0, sL)) * 1.35f;
-                    const float phR = phoneLpf.processSample(1, phoneHpf.processSample(1, sR)) * 1.35f;
-
-                    sL = sL * (1.0f - phnAmt) + phL * phnAmt;
-                    sR = sR * (1.0f - phnAmt) + phR * phnAmt;
+                    // Filtre de bande raide (6e ordre de chaque côté) qui se resserre avec le réglage.
+                    // Drive + Phone ensemble = mégaphone (la saturation passe dans le filtre).
+                    for (auto& f : phoneHpf) { sL = f.processSample(0, sL); sR = f.processSample(1, sR); }
+                    for (auto& f : phoneLpf) { sL = f.processSample(0, sL); sR = f.processSample(1, sR); }
+                    sL *= phoneMakeup;
+                    sR *= phoneMakeup;
                 }
 
                 if (runDoubler)
                 {
                     const float monoMid = 0.5f * (sL + sR);
-                    const float cleanIn = doublerBandLpf.processLowPass(0, doublerBandHpf.processHighPass(0, monoMid));
+                    const float cleanIn = doublerBandHpf.processSample(0, monoMid);
 
                     doublerBufL[static_cast<size_t>(writePos)] = cleanIn;
-                    doublerBufR[static_cast<size_t>(writePos)] = cleanIn;
 
-                    const float baseDly1 = 0.0135f * fSr;
-                    const float baseDly2 = 0.0215f * fSr;
-                    const float modDepth = 0.0011f * fSr;
-
-                    const float tap1 = readDelayHermite4Pt(doublerBufL, writePos, baseDly1 + modDepth * std::sin(dblPhase1), modBufMask);
-                    const float tap2 = readDelayHermite4Pt(doublerBufR, writePos, baseDly2 + modDepth * std::cos(dblPhase2), modBufMask);
-
-                    dblPhase1 += dblInc1;
-                    if (dblPhase1 >= juce::MathConstants<float>::twoPi) dblPhase1 -= juce::MathConstants<float>::twoPi;
-                    dblPhase2 += dblInc2;
-                    if (dblPhase2 >= juce::MathConstants<float>::twoPi) dblPhase2 -= juce::MathConstants<float>::twoPi;
-
-                    const float sideSignal = 0.5f * (tap1 - tap2) * (dblAmt * 0.95f);
+                    // Copie courte fixe (effet Haas, 3,7 ms) envoyée en Side pur (-L / +R) :
+                    // très large en stéréo, et s'annule exactement en mono
+                    const float tap = readDelayHermite4Pt(doublerBufL, writePos,
+                                                          0.0037f * fSr, modBufMask);
+                    const float sideSignal = -tap * (dblAmt * kDoublerSideGain);
                     sL += sideSignal;
                     sR -= sideSignal;
 
@@ -917,8 +896,8 @@ namespace BigVoixDSP
 
                 if (runChorus)
                 {
-                    const float choInL = chorusBandHpf.processHighPass(0, sL);
-                    const float choInR = chorusBandHpf.processHighPass(1, sR);
+                    const float choInL = sL;
+                    const float choInR = sR;
 
                     chorusBufL[static_cast<size_t>(writePos)] = choInL;
                     chorusBufR[static_cast<size_t>(writePos)] = choInR;
@@ -934,9 +913,10 @@ namespace BigVoixDSP
                     choPhaseR += choInc;
                     if (choPhaseR >= juce::MathConstants<float>::twoPi) choPhaseR -= juce::MathConstants<float>::twoPi;
 
-                    const float wetCho = choAmt * 0.55f;
-                    sL += cTapL * wetCho;
-                    sR += cTapR * wetCho;
+                    // Fondu sec / modulé : à 100 %, moitié voix, moitié copies modulées en opposition L/R
+                    const float wetCho = choAmt * 0.5f;
+                    sL = sL * (1.0f - wetCho) + cTapL * wetCho;
+                    sR = sR * (1.0f - wetCho) + cTapR * wetCho;
 
                     maxChorusOut = std::max(maxChorusOut, std::max(std::abs(cTapL), std::abs(cTapR)) * wetCho);
                 }
@@ -954,6 +934,27 @@ namespace BigVoixDSP
         }
 
     private:
+        // Calage (mesuré) : De-ess, Doubler
+        static constexpr float kDeEssThreshBaseDb = -11.0f;
+        static constexpr float kDeEssThreshSpanDb = 8.0f;
+        static constexpr float kDeEssMaxRedBaseDb = 4.0f;
+        static constexpr float kDeEssMaxRedSpanDb = 3.0f;
+        static constexpr float kDoublerSideGain   = 1.00f;
+
+        void setPhoneFilters(float amt) noexcept
+        {
+            // 0 % ≈ ouvert (20 Hz–20 kHz) ; 50 % ≈ 510 Hz–10 kHz ; 100 % ≈ 950 Hz–5,2 kHz
+            const float a      = std::clamp(amt, 0.0f, 1.0f);
+            const float hpFreq = 20.0f * std::pow(950.0f / 20.0f, std::pow(a, 0.20f));
+            const float lpFreq = 20000.0f * std::pow(5200.0f / 20000.0f, std::pow(a, 1.10f));
+            static constexpr std::array<float, 3> qs { 0.5176f, 0.7071f, 1.9319f }; // Butterworth 6e ordre
+            for (size_t k = 0; k < 3; ++k)
+            {
+                phoneHpf[k].setHighPass(hpFreq, qs[k], sr);
+                phoneLpf[k].setLowPass(lpFreq, qs[k], sr);
+            }
+        }
+
         double sr = 44100.0;
 
         juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> deEssSmoothed;
@@ -962,27 +963,24 @@ namespace BigVoixDSP
         juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> doublerSmoothed;
         juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> chorusSmoothed;
 
-        ZeroLatBiquad           sibilanceFilter;
-        ZeroLatBiquad           drivePreFilter;
-        ZeroLatFirstOrderFilter drivePostLowPass;
-        ZeroLatFirstOrderFilter driveDcBlocker;
-        ZeroLatBiquad           phoneHpf;
-        ZeroLatBiquad           phoneLpf;
-        ZeroLatFirstOrderFilter doublerBandHpf;
-        ZeroLatFirstOrderFilter doublerBandLpf;
-        ZeroLatFirstOrderFilter chorusBandHpf;
+        ZeroLatBiquad                sibilanceFilter;
+        std::array<ZeroLatBiquad, 3> phoneHpf;
+        std::array<ZeroLatBiquad, 3> phoneLpf;
+        ZeroLatBiquad                doublerBandHpf;
 
         float deEssAttCoeff = 0.99f;
         float deEssRelCoeff = 0.999f;
         float deEssEnv      = 0.0f;
+        float deEssBroadAtt = 0.99f;
+        float deEssBroadRel = 0.999f;
+        float deEssBroadEnv = 0.0f;
 
         int modBufSize = 16384;
         int modBufMask = 16383;
         int writePos   = 0;
-        std::vector<float> doublerBufL, doublerBufR;
+        std::vector<float> doublerBufL;
         std::vector<float> chorusBufL,  chorusBufR;
 
-        float dblPhase1 = 0.0f, dblPhase2 = 1.5707963f;
         float choPhaseL = 0.0f, choPhaseR = 3.1415926f;
 
         AutoSleepTracker deEssSleep;

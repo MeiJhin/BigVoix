@@ -1,0 +1,36 @@
+Plug-in : BigVoix  (BigAudio 1.0.1)
+Bus : in 2 / out 2
+Latence : 0 échantillons
+ParamÃ¨tres : 32
+#0 | Global Bypass | steps=2 | def=0.0000 (Off) | 0=Off | .25=Off | .5=On | .75=On | 1=On
+#1 | Low Cut (90Hz In / 100Hz Out) | steps=2 | def=1.0000 (On) | 0=Off | .25=Off | .5=On | .75=On | 1=On
+#2 | IN Gain | steps=2147483647 | def=0.5000 (0.0 dB) | 0=-24.0 dB | .25=-12.0 dB | .5=0.0 dB | .75=+12.0 dB | 1=+24.0 dB
+#3 | OUT Gain | steps=2147483647 | def=0.5000 (0.0 dB) | 0=-24.0 dB | .25=-12.0 dB | .5=0.0 dB | .75=+12.0 dB | 1=+24.0 dB
+#4 | COMP | steps=2147483647 | def=0.7000 (70 %) | 0=0 % | .25=25 % | .5=50 % | .75=75 % | 1=100 %
+#5 | EQ Section Bypass | steps=2 | def=0.0000 (Off) | 0=Off | .25=Off | .5=On | .75=On | 1=On
+#6 | EQ Low | steps=2147483647 | def=0.5000 (0.0 dB) | 0=-15.0 dB | .25=-7.5 dB | .5=0.0 dB | .75=+7.5 dB | 1=+15.0 dB
+#7 | EQ Mid | steps=2147483647 | def=0.5000 (0.0 dB) | 0=-15.0 dB | .25=-7.5 dB | .5=0.0 dB | .75=+7.5 dB | 1=+15.0 dB
+#8 | EQ Hi | steps=2147483647 | def=0.5000 (0.0 dB) | 0=-15.0 dB | .25=-7.5 dB | .5=0.0 dB | .75=+7.5 dB | 1=+15.0 dB
+#9 | EQ Air (Dynamic) | steps=2147483647 | def=0.5000 (0.0 dB) | 0=-15.0 dB | .25=-7.5 dB | .5=0.0 dB | .75=+7.5 dB | 1=+15.0 dB
+#10 | FX Section Bypass | steps=2 | def=0.0000 (Off) | 0=Off | .25=Off | .5=On | .75=On | 1=On
+#11 | De-ess | steps=2147483647 | def=0.3500 (35 %) | 0=0 % | .25=25 % | .5=50 % | .75=75 % | 1=100 %
+#12 | Drive | steps=2147483647 | def=0.0000 (0 %) | 0=0 % | .25=25 % | .5=50 % | .75=75 % | 1=100 %
+#13 | Phone | steps=2147483647 | def=0.0000 (0 %) | 0=0 % | .25=25 % | .5=50 % | .75=75 % | 1=100 %
+#14 | Doubler | steps=2147483647 | def=0.0000 (0 %) | 0=0 % | .25=25 % | .5=50 % | .75=75 % | 1=100 %
+#15 | Chorus | steps=2147483647 | def=0.0000 (0 %) | 0=0 % | .25=25 % | .5=50 % | .75=75 % | 1=100 %
+#16 | DLY Output Cut | steps=2 | def=0.0000 (Off) | 0=Off | .25=Off | .5=On | .75=On | 1=On
+#17 | Delay Send | steps=2147483647 | def=0.0000 (0 %) | 0=0 % | .25=25 % | .5=50 % | .75=75 % | 1=100 %
+#18 | Delay Feed | steps=2147483647 | def=0.3158 (30 %) | 0=0 % | .25=24 % | .5=48 % | .75=71 % | 1=95 %
+#19 | Delay Filter | steps=2147483647 | def=0.5000 (50 %) | 0=0 % | .25=25 % | .5=50 % | .75=75 % | 1=100 %
+#20 | Delay Time Division | steps=21 | def=0.2000 (1/16) | 0=1/32T | .25=1/8T | .5=1/4 | .75=1/2D | 1=2/1D
+#21 | Delay Ping-Pong | steps=2 | def=1.0000 (On) | 0=Off | .25=Off | .5=On | .75=On | 1=On
+#22 | REV Global Output Cut | steps=2 | def=0.0000 (Off) | 0=Off | .25=Off | .5=On | .75=On | 1=On
+#23 | Short Reverb Send | steps=2147483647 | def=0.0000 (0 %) | 0=0 % | .25=25 % | .5=50 % | .75=75 % | 1=100 %
+#24 | Short Reverb Cut | steps=2 | def=0.0000 (Off) | 0=Off | .25=Off | .5=On | .75=On | 1=On
+#25 | Small Reverb Send | steps=2147483647 | def=0.2000 (20 %) | 0=0 % | .25=25 % | .5=50 % | .75=75 % | 1=100 %
+#26 | Small Reverb Cut | steps=2 | def=0.0000 (Off) | 0=Off | .25=Off | .5=On | .75=On | 1=On
+#27 | Big Reverb Send | steps=2147483647 | def=0.0000 (0 %) | 0=0 % | .25=25 % | .5=50 % | .75=75 % | 1=100 %
+#28 | Big Reverb Cut | steps=2 | def=0.0000 (Off) | 0=Off | .25=Off | .5=On | .75=On | 1=On
+#29 | Lush Reverb Send | steps=2147483647 | def=0.0000 (0 %) | 0=0 % | .25=25 % | .5=50 % | .75=75 % | 1=100 %
+#30 | Lush Reverb Cut | steps=2 | def=0.0000 (Off) | 0=Off | .25=Off | .5=On | .75=On | 1=On
+#31 | Program | steps=9 | def=0.0000 (Startup Vocal) | 0=Startup Vocal | .25=Rap Upfront Punch | .5=Wide Stereo Harmonies | .75=Vintage Radio Intro | 1=R&B Silk & Lush

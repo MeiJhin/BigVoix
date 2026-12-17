@@ -7,6 +7,7 @@
 #include <vector>
 #include <cmath>
 #include <algorithm>
+#include <string_view>
 
 namespace BigVoixParamIDs
 {
@@ -16,6 +17,7 @@ namespace BigVoixParamIDs
     inline constexpr const char* outGainDb     = "out_gain_db";
 
     inline constexpr const char* comp          = "comp";
+    inline constexpr const char* compBypass    = "comp_bypass";
 
     inline constexpr const char* eqBypass      = "eq_bypass";
     inline constexpr const char* eqLowDb       = "eq_low_db";
@@ -56,7 +58,10 @@ namespace BigVoixRhythm
         double quarterNoteMultiplier;
     };
 
+    // 7 valeurs (1/32 à 2/1) × 3 variantes (ternaire T, normale, pointée D) = 21, triées par durée.
+    // Depuis la 1.0.1 : ajout de 1/32T, retrait de 4/1 (les anciens index sont décalés de +1 au chargement).
     inline constexpr std::array<DivisionInfo, 21> kDelayDivisions {{
+        { "1/32T",  0.08333333333333333 },
         { "1/32",   0.125 },
         { "1/16T",  0.16666666666666666 },
         { "1/32D",  0.1875 },
@@ -76,9 +81,20 @@ namespace BigVoixRhythm
         { "2/1T",   5.33333333333333333 },
         { "1/1D",   6.0 },
         { "2/1",    8.0 },
-        { "2/1D",   12.0 },
-        { "4/1",    16.0 }
+        { "2/1D",   12.0 }
     }};
+
+    // Index d'une division à partir de son nom ("1/8D"...) : évite les numéros codés en dur
+    constexpr int divisionIndex(std::string_view label)
+    {
+        for (size_t i = 0; i < kDelayDivisions.size(); ++i)
+            if (label == kDelayDivisions[i].label)
+                return static_cast<int>(i);
+        return -1;
+    }
+
+    inline constexpr int kDefaultDivisionIndex = divisionIndex("1/16");
+    static_assert(kDefaultDivisionIndex == 4, "division par défaut introuvable");
 
     inline juce::StringArray getDivisionStringArray()
     {
@@ -97,6 +113,7 @@ struct BigVoixParamRefs
     std::atomic<float>* outGainDb    = nullptr;
 
     std::atomic<float>* comp         = nullptr;
+    std::atomic<float>* compBypass   = nullptr;
 
     std::atomic<float>* eqBypass     = nullptr;
     std::atomic<float>* eqLowDb      = nullptr;
@@ -136,6 +153,7 @@ struct BigVoixParamRefs
         outGainDb    = apvts.getRawParameterValue(BigVoixParamIDs::outGainDb);
 
         comp         = apvts.getRawParameterValue(BigVoixParamIDs::comp);
+        compBypass   = apvts.getRawParameterValue(BigVoixParamIDs::compBypass);
 
         eqBypass     = apvts.getRawParameterValue(BigVoixParamIDs::eqBypass);
         eqLowDb      = apvts.getRawParameterValue(BigVoixParamIDs::eqLowDb);
@@ -188,6 +206,12 @@ struct BigVoixTelemetry
     std::atomic<float> airDynGainReductionDb { 0.0f };
     std::atomic<float> duckingAttenuationDb  { 0.0f };
 
+    std::atomic<bool>  dlyTailActive         { false };
+    std::atomic<bool>  revShortTailActive    { false };
+    std::atomic<bool>  revSmallTailActive    { false };
+    std::atomic<bool>  revBigTailActive      { false };
+    std::atomic<bool>  revLushTailActive     { false };
+
     std::atomic<int>   sleepingModulesCount  { 0 };
 };
 
@@ -199,6 +223,7 @@ struct BigVoixPresetData
     float inGainDb      = 0.0f;
     bool  lowCut        = true;
     float comp          = 70.0f;
+    bool  compBypass    = false;
 
     bool  eqBypass      = false;
     float eqLowDb       = 0.0f;
@@ -217,7 +242,7 @@ struct BigVoixPresetData
     float dlySend       = 0.0f;
     float dlyFeed       = 30.0f;
     float dlyFilter     = 50.0f;
-    int   dlyTimeDiv    = 3;
+    int   dlyTimeDiv    = BigVoixRhythm::kDefaultDivisionIndex;
     bool  dlyPingPong   = true;
 
     bool  revCut        = false;
@@ -277,6 +302,7 @@ public:
     void loadPreviousPreset();
     juce::String getCurrentPresetName() const;
     juce::File getPresetsFolder() const;
+    juce::Array<juce::File> getUserPresetFiles() const;
     bool saveUserPresetToFile(const juce::File& targetFile);
     bool loadUserPresetFromFile(const juce::File& sourceFile);
 
@@ -316,6 +342,9 @@ public:
             juce::ParameterID{ comp, 1 }, "COMP",
             juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 70.0f,
             juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctString)));
+
+        params.push_back(std::make_unique<juce::AudioParameterBool>(
+            juce::ParameterID{ compBypass, 1 }, "COMP Bypass", false));
 
         params.push_back(std::make_unique<juce::AudioParameterBool>(
             juce::ParameterID{ eqBypass, 1 }, "EQ Section Bypass", false));
@@ -388,7 +417,7 @@ public:
 
         params.push_back(std::make_unique<juce::AudioParameterChoice>(
             juce::ParameterID{ dlyTimeDiv, 1 }, "Delay Time Division",
-            BigVoixRhythm::getDivisionStringArray(), 3));
+            BigVoixRhythm::getDivisionStringArray(), BigVoixRhythm::kDefaultDivisionIndex));
 
         params.push_back(std::make_unique<juce::AudioParameterBool>(
             juce::ParameterID{ dlyPingPong, 1 }, "Delay Ping-Pong", true));
@@ -433,6 +462,7 @@ public:
 
 private:
     void buildFactoryPresets();
+    void stepPreset(int delta);
     void setParameterPlainValue(const char* paramID, float plainValue);
 
     juce::AudioProcessorValueTreeState apvts;
@@ -455,3 +485,4 @@ private:
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BigVoixAudioProcessor)
 };
+

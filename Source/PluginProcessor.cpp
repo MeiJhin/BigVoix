@@ -86,6 +86,11 @@ void BigVoixAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffe
     telemetry.outputRmsDb.store(db - 3.0f, std::memory_order_relaxed);
     telemetry.compGainReductionDb.store(0.0f, std::memory_order_relaxed);
     telemetry.deEssGainReduction.store(0.0f, std::memory_order_relaxed);
+    telemetry.dlyTailActive.store(false, std::memory_order_relaxed);
+    telemetry.revShortTailActive.store(false, std::memory_order_relaxed);
+    telemetry.revSmallTailActive.store(false, std::memory_order_relaxed);
+    telemetry.revBigTailActive.store(false, std::memory_order_relaxed);
+    telemetry.revLushTailActive.store(false, std::memory_order_relaxed);
 }
 
 void BigVoixAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -139,6 +144,7 @@ void BigVoixAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     vocalCompressor.process(
         buffer,
         paramRefs.comp->load(std::memory_order_relaxed),
+        paramRefs.compBypass->load(std::memory_order_relaxed) > 0.5f,
         telemetry
     );
 
@@ -202,6 +208,11 @@ void BigVoixAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     );
 
     telemetry.sleepingModulesCount.store(sleepingCount, std::memory_order_relaxed);
+    telemetry.dlyTailActive.store(delayModule.isAwake(), std::memory_order_relaxed);
+    telemetry.revShortTailActive.store(reverbRack.isEngineAwake(0), std::memory_order_relaxed);
+    telemetry.revSmallTailActive.store(reverbRack.isEngineAwake(1), std::memory_order_relaxed);
+    telemetry.revBigTailActive.store(reverbRack.isEngineAwake(2), std::memory_order_relaxed);
+    telemetry.revLushTailActive.store(reverbRack.isEngineAwake(3), std::memory_order_relaxed);
 
     outputStage.process(
         buffer,
@@ -219,13 +230,16 @@ void BigVoixAudioProcessor::setParameterPlainValue(const char* paramID, float pl
 
 void BigVoixAudioProcessor::buildFactoryPresets()
 {
+    // Valeurs recalées (mesures du banc d'essai) pour garder le son des presets 1.0.0 avec les courbes calibrées.
+    // Le Phone calibré n'assombrit pas les aigus comme l'ancien : "Vintage Radio Intro" et "Cloudy Trap Adlib"
+    // compensent avec l'EQ ; ils sortent moins fort qu'en 1.0.0 (les presets ne touchent pas au gain OUT).
     factoryPresets.clear();
 
     {
         BigVoixPresetData p;
         p.category = "Startup Vocal";
         p.name     = "Startup Vocal";
-        p.comp = 70.0f; p.eqHiDb = 1.5f; p.eqAirDb = 2.0f; p.fxDeEss = 35.0f; p.revSmallSend = 20.0f;
+        p.comp = 70.0f; p.eqHiDb = 1.5f; p.eqAirDb = 2.0f; p.fxDeEss = 8.0f; p.revSmallSend = 44.0f;
         factoryPresets.push_back(p);
     }
     {
@@ -233,8 +247,8 @@ void BigVoixAudioProcessor::buildFactoryPresets()
         p.category = "Leads";
         p.name     = "Modern Pop Lead";
         p.comp = 74.0f; p.eqLowDb = -1.5f; p.eqMidDb = 1.5f; p.eqHiDb = 3.0f; p.eqAirDb = 5.0f;
-        p.fxDeEss = 50.0f; p.fxDrive = 18.0f; p.fxDoubler = 22.0f;
-        p.dlySend = 16.0f; p.dlyTimeDiv = 6; p.revSmallSend = 15.0f; p.revBigSend = 22.0f;
+        p.fxDeEss = 20.0f; p.fxDrive = 8.0f; p.fxDoubler = 12.0f;
+        p.dlySend = 34.0f; p.dlyFeed = 7.5f; p.dlyFilter = 70.0f; p.dlyTimeDiv = BigVoixRhythm::divisionIndex("1/8"); p.revSmallSend = 36.0f; p.revBigSend = 56.0f;
         factoryPresets.push_back(p);
     }
     {
@@ -242,8 +256,8 @@ void BigVoixAudioProcessor::buildFactoryPresets()
         p.category = "Leads";
         p.name     = "Rap Upfront Punch";
         p.comp = 84.0f; p.eqLowDb = 1.0f; p.eqMidDb = 2.5f; p.eqHiDb = 3.5f; p.eqAirDb = 3.0f;
-        p.fxDeEss = 55.0f; p.fxDrive = 32.0f; p.fxDoubler = 12.0f;
-        p.dlySend = 10.0f; p.dlyTimeDiv = 3; p.revShortSend = 25.0f; p.revSmallSend = 8.0f;
+        p.fxDeEss = 24.0f; p.fxDrive = 20.0f; p.fxDoubler = 8.0f;
+        p.dlySend = 28.0f; p.dlyFeed = 7.5f; p.dlyFilter = 70.0f; p.dlyTimeDiv = BigVoixRhythm::divisionIndex("1/16"); p.revShortSend = 16.0f; p.revSmallSend = 24.0f;
         factoryPresets.push_back(p);
     }
     {
@@ -251,7 +265,7 @@ void BigVoixAudioProcessor::buildFactoryPresets()
         p.category = "Leads";
         p.name     = "Intimate Velvet";
         p.comp = 62.0f; p.eqLowDb = 2.5f; p.eqMidDb = -1.0f; p.eqHiDb = 1.5f; p.eqAirDb = 6.5f;
-        p.fxDeEss = 48.0f; p.fxDrive = 25.0f; p.revSmallSend = 18.0f; p.revLushSend = 28.0f;
+        p.fxDeEss = 16.0f; p.fxDrive = 16.0f; p.revSmallSend = 44.0f; p.revLushSend = 52.0f;
         factoryPresets.push_back(p);
     }
     {
@@ -259,8 +273,8 @@ void BigVoixAudioProcessor::buildFactoryPresets()
         p.category = "Backs";
         p.name     = "Wide Stereo Harmonies";
         p.comp = 78.0f; p.eqLowDb = -4.5f; p.eqMidDb = -1.5f; p.eqHiDb = 2.0f; p.eqAirDb = 4.5f;
-        p.fxDeEss = 65.0f; p.fxDoubler = 68.0f; p.fxChorus = 25.0f;
-        p.revBigSend = 32.0f;
+        p.fxDeEss = 28.0f; p.fxDoubler = 40.0f; p.fxChorus = 20.0f;
+        p.revBigSend = 74.0f;
         factoryPresets.push_back(p);
     }
     {
@@ -268,15 +282,16 @@ void BigVoixAudioProcessor::buildFactoryPresets()
         p.category = "Adlibs";
         p.name     = "Cloudy Trap Adlib";
         p.comp = 80.0f; p.eqLowDb = -6.0f; p.eqHiDb = 3.0f; p.eqAirDb = 5.0f;
-        p.fxDeEss = 55.0f; p.fxDrive = 35.0f; p.fxPhone = 42.0f; p.fxChorus = 35.0f;
-        p.dlySend = 42.0f; p.dlyFeed = 55.0f; p.dlyTimeDiv = 8; p.revLushSend = 58.0f;
+        p.fxDeEss = 24.0f; p.fxDrive = 20.0f; p.fxPhone = 6.0f; p.fxChorus = 32.0f;
+        p.dlySend = 54.0f; p.dlyFeed = 25.0f; p.dlyFilter = 70.0f; p.dlyTimeDiv = BigVoixRhythm::divisionIndex("1/8D"); p.revLushSend = 62.0f;
         factoryPresets.push_back(p);
     }
     {
         BigVoixPresetData p;
         p.category = "FX";
         p.name     = "Vintage Radio Intro";
-        p.comp = 85.0f; p.fxDrive = 55.0f; p.fxPhone = 88.0f; p.revShortSend = 30.0f;
+        p.comp = 85.0f; p.eqMidDb = 8.0f; p.eqHiDb = -12.0f; p.eqAirDb = -15.0f;
+        p.fxDeEss = 4.0f; p.fxDrive = 36.0f; p.fxPhone = 30.0f; p.revShortSend = 14.0f;
         factoryPresets.push_back(p);
     }
     {
@@ -284,7 +299,7 @@ void BigVoixAudioProcessor::buildFactoryPresets()
         p.category = "Stream & Video";
         p.name     = "Broadcast & Podcast Pro";
         p.comp = 72.0f; p.eqLowDb = 2.0f; p.eqMidDb = 2.0f; p.eqHiDb = 2.5f; p.eqAirDb = 2.0f;
-        p.fxDeEss = 58.0f; p.revShortSend = 8.0f;
+        p.fxDeEss = 24.0f; p.revShortSend = 6.0f;
         factoryPresets.push_back(p);
     }
     {
@@ -292,8 +307,8 @@ void BigVoixAudioProcessor::buildFactoryPresets()
         p.category = "Music Styles";
         p.name     = "R&B Silk & Lush";
         p.comp = 68.0f; p.eqLowDb = 1.0f; p.eqHiDb = 2.5f; p.eqAirDb = 6.0f;
-        p.fxDeEss = 52.0f; p.fxDrive = 20.0f; p.fxDoubler = 28.0f; p.fxChorus = 18.0f;
-        p.dlySend = 24.0f; p.dlyTimeDiv = 9; p.revBigSend = 25.0f; p.revLushSend = 35.0f;
+        p.fxDeEss = 20.0f; p.fxDrive = 12.0f; p.fxDoubler = 16.0f; p.fxChorus = 16.0f;
+        p.dlySend = 38.0f; p.dlyFeed = 7.5f; p.dlyFilter = 70.0f; p.dlyTimeDiv = BigVoixRhythm::divisionIndex("1/4"); p.revBigSend = 62.0f; p.revLushSend = 58.0f;
         factoryPresets.push_back(p);
     }
 }
@@ -338,6 +353,7 @@ void BigVoixAudioProcessor::loadPresetByIndex(int index)
     using namespace BigVoixParamIDs;
     setParameterPlainValue(lowCut,       p.lowCut ? 1.0f : 0.0f);
     setParameterPlainValue(comp,         p.comp);
+    setParameterPlainValue(compBypass,   p.compBypass ? 1.0f : 0.0f);
 
     setParameterPlainValue(eqBypass,     p.eqBypass ? 1.0f : 0.0f);
     setParameterPlainValue(eqLowDb,      p.eqLowDb);
@@ -370,23 +386,70 @@ void BigVoixAudioProcessor::loadPresetByIndex(int index)
     setParameterPlainValue(revLushCut,   0.0f);
 }
 
-void BigVoixAudioProcessor::loadNextPreset()
+void BigVoixAudioProcessor::stepPreset(int delta)
 {
-    if (factoryPresets.empty()) return;
-    loadPresetByIndex((currentPresetIndex + 1) % static_cast<int>(factoryPresets.size()));
+    // Liste parcourue par les flèches : presets d'usine, puis presets utilisateur (ordre alphabétique)
+    const auto userFiles  = getUserPresetFiles();
+    const int numFactory  = static_cast<int>(factoryPresets.size());
+    const int total       = numFactory + userFiles.size();
+    if (total <= 0) return;
+
+    int current = currentPresetIndex;
+    if (customLoadedPresetName.isNotEmpty())
+    {
+        for (int i = 0; i < userFiles.size(); ++i)
+            if (userFiles[i].getFileNameWithoutExtension() == customLoadedPresetName)
+                current = numFactory + i;
+    }
+
+    const int next = ((current + delta) % total + total) % total;
+    if (next < numFactory)
+        loadPresetByIndex(next);
+    else
+        loadUserPresetFromFile(userFiles[next - numFactory]);
 }
 
-void BigVoixAudioProcessor::loadPreviousPreset()
-{
-    if (factoryPresets.empty()) return;
-    const int n = static_cast<int>(factoryPresets.size());
-    loadPresetByIndex((currentPresetIndex - 1 + n) % n);
-}
+void BigVoixAudioProcessor::loadNextPreset()     { stepPreset(+1); }
+void BigVoixAudioProcessor::loadPreviousPreset() { stepPreset(-1); }
 
 juce::File BigVoixAudioProcessor::getPresetsFolder() const
 {
     return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
                .getChildFile("BigVoix");
+}
+
+juce::Array<juce::File> BigVoixAudioProcessor::getUserPresetFiles() const
+{
+    juce::Array<juce::File> files;
+    getPresetsFolder().findChildFiles(files, juce::File::findFiles, false, "*.bigvoix_preset");
+    files.sort(); // ordre alphabétique stable, identique au menu
+    return files;
+}
+
+namespace
+{
+    // Version de la table des divisions de delay écrite dans les états et presets.
+    // 1 (ou absente) = ancienne table "1/32 … 4/1" ; 2 = table "1/32T … 2/1D" (depuis 1.0.1).
+    constexpr int kDelayDivTableVersion = 2;
+
+    void migrateLegacyState(juce::XmlElement& xml)
+    {
+        if (xml.getIntAttribute("delayDivTable", 1) >= kDelayDivTableVersion)
+            return;
+
+        // Ancienne table : même ordre, mais sans 1/32T en tête → l'index ancien i vaut i + 1 maintenant.
+        // L'ancien 4/1 (dernier) n'existe plus : il devient 2/1D, la plus longue division restante.
+        for (auto* param : xml.getChildWithTagNameIterator("PARAM"))
+        {
+            if (param->getStringAttribute("id") == BigVoixParamIDs::dlyTimeDiv)
+            {
+                const int oldIdx = juce::roundToInt(param->getDoubleAttribute("value", 3.0));
+                const int maxIdx = static_cast<int>(BigVoixRhythm::kDelayDivisions.size()) - 1;
+                param->setAttribute("value", std::clamp(oldIdx + 1, 0, maxIdx));
+            }
+        }
+        xml.setAttribute("delayDivTable", kDelayDivTableVersion);
+    }
 }
 
 bool BigVoixAudioProcessor::saveUserPresetToFile(const juce::File& targetFile)
@@ -396,6 +459,8 @@ bool BigVoixAudioProcessor::saveUserPresetToFile(const juce::File& targetFile)
     {
         const auto finalFile = targetFile.withFileExtension(".bigvoix_preset");
         xml->setAttribute("presetName", finalFile.getFileNameWithoutExtension());
+        xml->setAttribute("pluginVersion", JucePlugin_VersionString);
+        xml->setAttribute("delayDivTable", kDelayDivTableVersion);
         if (xml->writeTo(finalFile))
         {
             customLoadedPresetName = finalFile.getFileNameWithoutExtension();
@@ -414,6 +479,7 @@ bool BigVoixAudioProcessor::loadUserPresetFromFile(const juce::File& sourceFile)
     {
         if (xml->hasTagName(apvts.state.getType()))
         {
+            migrateLegacyState(*xml);
             apvts.replaceState(juce::ValueTree::fromXml(*xml));
             customLoadedPresetName = sourceFile.getFileNameWithoutExtension();
             return true;
@@ -427,7 +493,8 @@ void BigVoixAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
     auto state = apvts.copyState();
     if (std::unique_ptr<juce::XmlElement> xml = state.createXml())
     {
-        xml->setAttribute("pluginVersion", "1.0.0");
+        xml->setAttribute("pluginVersion", JucePlugin_VersionString);
+        xml->setAttribute("delayDivTable", kDelayDivTableVersion);
         xml->setAttribute("uiScaleFactor", static_cast<double>(getUiScaleFactor()));
         xml->setAttribute("presetIndex", currentPresetIndex);
         xml->setAttribute("customPresetName", customLoadedPresetName);
@@ -444,6 +511,7 @@ void BigVoixAudioProcessor::setStateInformation(const void* data, int sizeInByte
             setUiScaleFactor(static_cast<float>(xml->getDoubleAttribute("uiScaleFactor", 1.0)));
             currentPresetIndex     = xml->getIntAttribute("presetIndex", 0);
             customLoadedPresetName = xml->getStringAttribute("customPresetName", {});
+            migrateLegacyState(*xml);
             apvts.replaceState(juce::ValueTree::fromXml(*xml));
         }
     }

@@ -7,3 +7,10 @@ JUCE
 *.suo
 *.aps
 .vs/
+TestAudio/
+__pycache__/
+Tools/PluginBench/analysis/*.npy
+Tools/PluginBench/analysis/*.log
+Tools/PluginBench/analysis/j1.txt
+Tools/PluginBench/analysis/jobs_fixph*.txt
+Tools/PluginBench/*.log

@@ -61,8 +61,7 @@ BigVoixAudioProcessorEditor::BigVoixAudioProcessorEditor(BigVoixAudioProcessor& 
     setLookAndFeel(&lookAndFeel);
     addAndMakeVisible(canvas);
     canvas.setInterceptsMouseClicks(false, true);
-
-    addMouseListener(this, true);
+    addMouseListener(&clickAwayListener, true);
 
     auto& apvts = audioProcessor.getAPVTS();
 
@@ -104,6 +103,11 @@ BigVoixAudioProcessorEditor::BigVoixAudioProcessorEditor(BigVoixAudioProcessor& 
     compKnob.configure(70.0, false, true);
     canvas.addAndMakeVisible(compKnob);
     compAttachment = std::make_unique<SliderAttachment>(apvts, comp, compKnob);
+
+    compTitleBtn.getProperties().set("isCompTitle", true);
+    compTitleBtn.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    canvas.addAndMakeVisible(compTitleBtn);
+    compBypassAttachment = std::make_unique<ButtonAttachment>(apvts, compBypass, compTitleBtn);
 
     eqTitleBtn.getProperties().set("isSectionHeader", true);
     canvas.addAndMakeVisible(eqTitleBtn);
@@ -252,7 +256,7 @@ BigVoixAudioProcessorEditor::BigVoixAudioProcessorEditor(BigVoixAudioProcessor& 
 BigVoixAudioProcessorEditor::~BigVoixAudioProcessorEditor()
 {
     stopTimer();
-    removeMouseListener(this);
+    removeMouseListener(&clickAwayListener);
     setLookAndFeel(nullptr);
 }
 
@@ -275,25 +279,42 @@ void BigVoixAudioProcessorEditor::stepDelayTimeDivision(int delta)
         param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(next)));
 }
 
+bool BigVoixAudioProcessorEditor::isBypassHotspot(juce::Point<float> editorPos) const
+{
+    // Coordonnées éditeur → coordonnées de base 1040x585
+    const auto pt = editorPos / audioProcessor.getUiScaleFactor();
+    return characterMouthPath.contains(pt) || logoStripRect.contains(pt);
+}
+
+void BigVoixAudioProcessorEditor::ClickAwayListener::mouseDown(const juce::MouseEvent& e)
+{
+    auto& p = owner.audioProcessor;
+    if (p.getTelemetry().autoInputListening.load(std::memory_order_relaxed)
+        && e.eventComponent != &owner.autoInputBtn)
+        p.cancelAutoInputAnalysis();
+}
+
+void BigVoixAudioProcessorEditor::mouseMove(const juce::MouseEvent& e)
+{
+    setMouseCursor(isBypassHotspot(e.position) ? juce::MouseCursor::PointingHandCursor
+                                               : juce::MouseCursor::NormalCursor);
+}
+
 void BigVoixAudioProcessorEditor::mouseDown(const juce::MouseEvent& e)
 {
-    const auto ptInCanvas = e.getEventRelativeTo(&canvas).position;
-
+    // Appelé uniquement pour les clics sur le fond (canvas n'intercepte pas les clics).
+    // Pendant "Auto input", un clic sert seulement à annuler l'écoute (géré par clickAwayListener).
     if (audioProcessor.getTelemetry().autoInputListening.load(std::memory_order_relaxed))
-    {
-        if (e.eventComponent != &autoInputBtn)
-        {
-            audioProcessor.cancelAutoInputAnalysis();
-            return;
-        }
-    }
+        return;
 
-    if (characterMouthPath.contains(ptInCanvas))
+    if (isBypassHotspot(e.position))
     {
         if (auto* bypParam = audioProcessor.getAPVTS().getParameter(BigVoixParamIDs::globalBypass))
         {
             const bool currentlyBypassed = bypParam->getValue() > 0.5f;
+            bypParam->beginChangeGesture();
             bypParam->setValueNotifyingHost(currentlyBypassed ? 0.0f : 1.0f);
+            bypParam->endChangeGesture();
             repaint();
         }
     }
@@ -309,10 +330,29 @@ void BigVoixAudioProcessorEditor::timerCallback()
     outputMeter.updateLevel(tel.outputRmsDb.load(std::memory_order_relaxed),
                             tel.outputClipped.load(std::memory_order_relaxed));
 
+    const bool compOff = compTitleBtn.getToggleState();
+    compKnob.setSectionMuted(compOff);
+    {
+        const bool globalOff = audioProcessor.getAPVTS().getRawParameterValue(BigVoixParamIDs::globalBypass)
+                                   ->load(std::memory_order_relaxed) > 0.5f;
+        if (static_cast<bool>(compTitleBtn.getProperties().getWithDefault("globalBypassed", false)) != globalOff)
+        {
+            compTitleBtn.getProperties().set("globalBypassed", globalOff);
+            compTitleBtn.repaint();
+        }
+    }
+
     const bool eqOff  = eqTitleBtn.getToggleState();
     const bool fxOff  = fxTitleBtn.getToggleState();
-    const bool dlyOff = dlyTitleBtn.getToggleState() || (dlySendKnob.getValue() <= 0.15);
+    const bool dlyOff = dlyTitleBtn.getToggleState();
     const bool revOff = revTitleBtn.getToggleState();
+
+    // Amélioration 6 : Le module reste actif visuellement (violet) tant que la queue résonne
+    const bool dlyTailAlive = tel.dlyTailActive.load(std::memory_order_relaxed);
+    const bool revShortAlive = tel.revShortTailActive.load(std::memory_order_relaxed);
+    const bool revSmallAlive = tel.revSmallTailActive.load(std::memory_order_relaxed);
+    const bool revBigAlive   = tel.revBigTailActive.load(std::memory_order_relaxed);
+    const bool revLushAlive  = tel.revLushTailActive.load(std::memory_order_relaxed);
 
     eqLowKnob.setSectionMuted(eqOff);
     eqMidKnob.setSectionMuted(eqOff);
@@ -325,14 +365,21 @@ void BigVoixAudioProcessorEditor::timerCallback()
     fxDoublerKnob.setSectionMuted(fxOff);
     fxChorusKnob.setSectionMuted(fxOff);
 
-    dlySendKnob.setSectionMuted(dlyTitleBtn.getToggleState());
-    dlyFeedKnob.setSectionMuted(dlyOff);
-    dlyFilterKnob.setSectionMuted(dlyOff);
+    // Un module est "vivant" si son envoi est ouvert OU si sa queue résonne encore
+    auto isLive = [](const juce::Slider& sendKnob, bool tailAlive)
+    {
+        return sendKnob.getValue() > 0.05 || tailAlive;
+    };
 
-    revShortKnob.setSectionMuted(revOff || revShortCutBtn.getToggleState());
-    revSmallKnob.setSectionMuted(revOff || revSmallCutBtn.getToggleState());
-    revBigKnob.setSectionMuted(revOff   || revBigCutBtn.getToggleState());
-    revLushKnob.setSectionMuted(revOff  || revLushCutBtn.getToggleState());
+    const bool dlyLive = isLive(dlySendKnob, dlyTailAlive);
+    dlySendKnob.setSectionMuted(dlyOff);
+    dlyFeedKnob.setSectionMuted(dlyOff || !dlyLive);
+    dlyFilterKnob.setSectionMuted(dlyOff || !dlyLive);
+
+    revShortKnob.setSectionMuted(revOff || revShortCutBtn.getToggleState() || !isLive(revShortKnob, revShortAlive));
+    revSmallKnob.setSectionMuted(revOff || revSmallCutBtn.getToggleState() || !isLive(revSmallKnob, revSmallAlive));
+    revBigKnob.setSectionMuted(revOff   || revBigCutBtn.getToggleState()   || !isLive(revBigKnob,   revBigAlive));
+    revLushKnob.setSectionMuted(revOff  || revLushCutBtn.getToggleState()  || !isLive(revLushKnob,  revLushAlive));
 
     const int divIdx = std::clamp(
         static_cast<int>(apvts.getRawParameterValue(BigVoixParamIDs::dlyTimeDiv)->load(std::memory_order_relaxed)),
@@ -370,23 +417,22 @@ void BigVoixAudioProcessorEditor::paint(juce::Graphics& g)
     g.setGradientFill(compGlow);
     g.fillEllipse(compCenter.x - 175.0f, compCenter.y - 175.0f, 350.0f, 350.0f);
 
-    const float compNorm = static_cast<float>(compKnob.getValue() * 0.01);
+    const float compNorm = compTitleBtn.getToggleState() ? 0.0f : static_cast<float>(compKnob.getValue() * 0.01);
     const float compGrDb = audioProcessor.getTelemetry().compGainReductionDb.load(std::memory_order_relaxed);
     const juce::Rectangle<float> leftPanelRect(0.0f, 0.0f, 436.0f, static_cast<float>(kBaseHeight));
 
+    // Déclaration locale de la zone de la bouche pour l'interaction A/B Bypass
     BigVoixLookAndFeel::drawCartoonCharacter(g, leftPanelRect, compNorm, compGrDb,
                                              isGlobalBypassed, characterMouthPath);
 
-    g.setColour(isGlobalBypassed ? textDisabled : juce::Colours::white);
-    g.setFont(makeFont(30.0f, true, true));
-    g.drawText("COMP", juce::Rectangle<float>(compCenter.x - 80.0f, static_cast<float>(compKnob.getBottom()) + 4.0f, 160.0f, 34.0f),
-               juce::Justification::centred, false);
+    // Le titre "COMP" est un bouton (compTitleBtn) : clic = couper la compression
 
     BigVoixLookAndFeel::drawBeveledWoodStrip(g, eqStripRect,  !eqTitleBtn.getToggleState());
     BigVoixLookAndFeel::drawBeveledWoodStrip(g, fxStripRect,  !fxTitleBtn.getToggleState());
     BigVoixLookAndFeel::drawBeveledWoodStrip(g, dlyStripRect, !dlyTitleBtn.getToggleState());
     BigVoixLookAndFeel::drawBeveledWoodStrip(g, revStripRect, !revTitleBtn.getToggleState());
 
+    // Amélioration 1 : Rendu du logo central "BigVoix" (cliquer dessus active aussi le Bypass global)
     BigVoixLookAndFeel::drawBeveledWoodStrip(g, logoStripRect, true);
     {
         const float waveCenterY = logoStripRect.getCentreY();
@@ -408,6 +454,12 @@ void BigVoixAudioProcessorEditor::paint(juce::Graphics& g)
         g.drawText("BigVoix", logoStripRect.translated(0.0f, 1.5f), juce::Justification::centred, false);
         g.setColour(logoNeonCore);
         g.drawText("BigVoix", logoStripRect, juce::Justification::centred, false);
+
+        // Badge de version discret (lu depuis CMakeLists.txt → project(VERSION))
+        g.setFont(makeFont(10.0f, true));
+        g.setColour(lavenderAccent.withAlpha(0.55f));
+        g.drawText("v" JucePlugin_VersionString, logoStripRect.reduced(12.0f, 6.0f),
+                   juce::Justification::bottomRight, false);
     }
 
     g.setFont(makeFont(12.5f, true));
@@ -508,7 +560,7 @@ void BigVoixAudioProcessorEditor::paintOverChildren(juce::Graphics& g)
         g.drawRoundedRectangle(badge, 8.0f, 1.5f);
         g.setColour(lavenderAccent);
         g.setFont(makeFont(13.5f, true));
-        g.drawText("BYPASSED (Click mouth to wake)", badge, juce::Justification::centred, false);
+        g.drawText("BYPASSED (Click mouth/logo to wake)", badge, juce::Justification::centred, false);
     }
 
     g.restoreState();
@@ -525,6 +577,7 @@ void BigVoixAudioProcessorEditor::resized()
     menuBurgerBtn.setBounds(982, 10, 38, 28);
 
     compKnob.setBounds(178, 155, 216, 216);
+    compTitleBtn.setBounds(206, 375, 160, 34);
 
     const float rightX = 448.0f;
     const float rightW = 572.0f;
@@ -591,6 +644,14 @@ void BigVoixAudioProcessorEditor::showPresetsPopupMenu()
         "Startup Vocal", "Leads", "Backs", "Adlibs", "FX", "Stream & Video", "Music Styles"
     };
 
+    const juce::String currentName = audioProcessor.getCurrentPresetName();
+    const auto userFiles = audioProcessor.getUserPresetFiles();
+
+    // Un preset utilisateur chargé a priorité sur l'index d'usine pour la coche
+    bool userPresetActive = false;
+    for (const auto& f : userFiles)
+        userPresetActive = userPresetActive || (f.getFileNameWithoutExtension() == currentName);
+
     for (const auto& cat : categories)
     {
         juce::PopupMenu sub;
@@ -598,7 +659,8 @@ void BigVoixAudioProcessorEditor::showPresetsPopupMenu()
         {
             if (presets[i].category == cat)
             {
-                const bool isCurrent = (static_cast<int>(i) == audioProcessor.getCurrentProgram());
+                const bool isCurrent = !userPresetActive
+                                    && (static_cast<int>(i) == audioProcessor.getCurrentProgram());
                 sub.addItem(static_cast<int>(i) + 1, presets[i].name, true, isCurrent);
             }
         }
@@ -606,14 +668,15 @@ void BigVoixAudioProcessorEditor::showPresetsPopupMenu()
             mainMenu.addSubMenu(cat, sub);
     }
 
-    juce::Array<juce::File> userFiles;
-    audioProcessor.getPresetsFolder().findChildFiles(userFiles, juce::File::findFiles, false, "*.bigvoix_preset");
     if (!userFiles.isEmpty())
     {
         mainMenu.addSeparator();
         juce::PopupMenu userSub;
         for (int i = 0; i < userFiles.size(); ++i)
-            userSub.addItem(1000 + i, userFiles[i].getFileNameWithoutExtension());
+        {
+            const auto name = userFiles[i].getFileNameWithoutExtension();
+            userSub.addItem(1000 + i, name, true, name == currentName);
+        }
         mainMenu.addSubMenu("User Presets", userSub);
     }
 
@@ -702,6 +765,11 @@ void BigVoixAudioProcessorEditor::showHamburgerMenu()
                            else if (result == 2)
                            {
                                audioProcessor.getPresetsFolder().revealToUser();
+                           }
+                           else if (result == 3)
+                           {
+                               // Le dossier est relu à chaque ouverture : on rouvre la liste à jour
+                               showPresetsPopupMenu();
                            }
                            else if (result >= 10 && result <= 15)
                            {
