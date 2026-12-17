@@ -1,6 +1,6 @@
 ﻿cmake_minimum_required(VERSION 3.22)
 
-project(BigVoix VERSION 1.1.0 LANGUAGES C CXX)
+project(BigVoix VERSION 1.1.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,8 +19,11 @@ if (DEFINED JUCE_AAX_SDK_PATH AND EXISTS "${JUCE_AAX_SDK_PATH}")
 endif()
 
 juce_add_plugin(BigVoix
-    COMPANY_NAME "BigAudio"
-    COMPANY_COPYRIGHT "Copyright (c) 2026 BigAudio"
+    # Identité commune à tous les plug-ins : suite « Big Suite » (éditeur + catégorie = dossier commun dans les DAW),
+    # faits par Big Stealth, entreprise BigAudio. Les codes BgAu / BgVx ne changent jamais (projets existants).
+    COMPANY_NAME "Big Suite"
+    COMPANY_COPYRIGHT "Copyright (c) 2026 BigAudio - Big Suite par Big Stealth"
+    BUNDLE_ID "com.BigAudio.BigVoix"
     PLUGIN_MANUFACTURER_CODE BgAu
     PLUGIN_CODE BgVx
     FORMATS ${BIGVOIX_FORMATS}
@@ -31,7 +34,7 @@ juce_add_plugin(BigVoix
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD TRUE
-    VST3_CATEGORIES "Fx" "Dynamics" "EQ" "Reverb" "Delay"
+    VST3_CATEGORIES "Fx" "Big Suite"
     AU_MAIN_TYPE "kAudioUnitType_Effect"
     AAX_CATEGORY "AAX_ePlugInCategory_Dynamics"
 )

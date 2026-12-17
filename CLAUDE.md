@@ -4,7 +4,8 @@ Plug-in vocal tout-en-un (*vocal channel strip*) de **BigAudio**, en C++20 / JUC
 Identité visuelle propre (bois prune + néon violet, personnage cartoon). L'utilisateur parle français : répondre en français.
 
 - **Version** : définie une seule fois dans `CMakeLists.txt` → `project(BigVoix VERSION x.y.z)`.
-  Le code lit `JucePlugin_VersionString`. À aligner à la main : `.github/workflows/build_installers.yml` (pkg) et `Installer/installer_win.iss` (`MyAppVersion`).
+  Le code lit `JucePlugin_VersionString`, le workflow macOS lit `CMakeLists.txt`. À aligner à la main : `Installer/installer_win.iss` (`MyAppVersion`).
+- **Identité Big Suite** (commune à tous les plug-ins de l'utilisateur) : `COMPANY_NAME "Big Suite"`, `VST3_CATEGORIES "Fx" "Big Suite"`, copyright « BigAudio - Big Suite par Big Stealth ». Codes `BgAu` / `BgVx` inchangés (projets existants).
 - **Formats** : VST3, AU (macOS), Standalone. AAX si `-DJUCE_AAX_SDK_PATH=...` est fourni. (CLAP retiré en 1.0.1.)
 - **Bus** : entrée mono ou stéréo → sortie stéréo.
 
@@ -28,7 +29,8 @@ cmake --build build --config Release
 
 ## Distribution
 - **Windows** : Inno Setup 6, `Installer/installer_win.iss` (dossier `Installer/` ignoré par git). Installe le VST3 dans `Common Files\VST3` + le Standalone.
-- **macOS** : `.github/workflows/build_installers.yml` (à chaque push sur `main`) → binaire universel arm64+x86_64, signature ad-hoc, `pkgbuild`. Le `.pkg` est un **artifact** du workflow (pas de publication automatique en Release GitHub).
+- **macOS** : `.github/workflows/build_installers.yml` (à chaque push sur `main`) → binaire universel arm64+x86_64, signature ad-hoc, `pkgbuild`. Le `.pkg` (+ `.zip`) est un **artifact** du workflow.
+- **Release** : pousser une étiquette `vX.Y.Z` (= version de CMakeLists) crée la release GitHub avec le `.pkg` et son `.zip`, notes dans `.github/RELEASE_NOTES.md`. Ajouter ensuite à la main l'`.exe` Windows et son `.zip` (Inno Setup en local).
 - Presets utilisateur : XML `.bigvoix_preset` dans `Documents/BigVoix/`. Les flèches parcourent les presets d'usine puis les presets utilisateur (ordre alphabétique, `getUserPresetFiles()`).
 
 ## Fichiers

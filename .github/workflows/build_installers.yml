@@ -1,8 +1,15 @@
 ﻿name: Build BigVoix macOS Installer
 
+# Installeur macOS universel (arm64 + x86_64 : VST3, AU, Standalone) en .pkg.
+# La version est lue dans CMakeLists.txt : project(BigVoix VERSION x.y.z), rien d'autre à aligner ici.
+# À chaque push sur main : le .pkg est un « artifact » (onglet Actions > ce run > Artifacts).
+# Sur une étiquette vX.Y.Z (git tag v1.1.1 && git push origin v1.1.1) : la release GitHub est créée
+# (notes : .github/RELEASE_NOTES.md) avec le .pkg et sa version zippée. Les fichiers Windows s'ajoutent à la main.
+
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   workflow_dispatch:
 
 jobs:
@@ -11,6 +18,13 @@ jobs:
     steps:
       - name: Checkout BigVoix
         uses: actions/checkout@v4
+
+      - name: Version (CMakeLists.txt)
+        run: |
+          V=$(sed -n 's/^project(BigVoix VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          echo "Version : $V"
+          test -n "$V"
+          echo "BV_VERSION=$V" >> "$GITHUB_ENV"
 
       - name: Clone JUCE 8
         run: |
@@ -39,15 +53,47 @@ jobs:
           codesign --force --deep -s - pkg_root/Library/Audio/Plug-Ins/Components/BigVoix.component
           codesign --force --deep -s - pkg_root/Applications/BigVoix.app
 
+          PKG="BigVoix_Mac_Installer_${BV_VERSION}.pkg"
           pkgbuild --root pkg_root \
                    --identifier "com.bigaudio.bigvoix.pkg" \
-                   --version "1.1.0" \
+                   --version "${BV_VERSION}" \
                    --install-location "/" \
-                   BigVoix_Mac_Installer_1.1.0.pkg
+                   "$PKG"
+          ditto -c -k --keepParent "$PKG" "BigVoix_Mac_Installer_${BV_VERSION}.zip"
 
       - name: Upload macOS .pkg Artifact
         uses: actions/upload-artifact@v4
         with:
           name: BigVoix_macOS_Installer_PKG
-          path: BigVoix_Mac_Installer_1.1.0.pkg
+          path: |
+            BigVoix_Mac_Installer_*.pkg
+            BigVoix_Mac_Installer_*.zip
 
+  # Release GitHub : uniquement sur une étiquette vX.Y.Z, qui doit correspondre à la version de CMakeLists.txt.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ build-macos-pkg ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Étiquette = version ?
+        run: |
+          V=$(sed -n 's/^project(BigVoix VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          echo "Version=$V, étiquette=${GITHUB_REF_NAME}"
+          test "v$V" = "${GITHUB_REF_NAME}"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: BigVoix_macOS_Installer_PKG
+          path: paquets
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: BigVoix ${{ github.ref_name }}
+          body_path: .github/RELEASE_NOTES.md
+          files: |
+            paquets/*.pkg
+            paquets/*.zip
